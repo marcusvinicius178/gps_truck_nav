@@ -27,13 +27,14 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "self_test.hpp"
 #include "lease_snapshot.hpp"
+#include "graph_diagnostics.hpp"
 
 namespace
 {
 bool is_finite(double x) {return commissioning::finite(x);}
 using Twist = geometry_msgs::msg::Twist;
-constexpr const char * output_topic = "/actuation/steering_command";
-constexpr const char * input_topic = "/commissioning/cmd_vel";
+constexpr const char * output_topic = commissioning::graph::output_topic;
+constexpr const char * input_topic = commissioning::graph::input_topic;
 
 double monotonic()
 {
@@ -90,10 +91,14 @@ template<typename Info> std::string endpoint_gid(const Info & endpoint)
   const auto & id = endpoint.endpoint_gid(); return gid_hex(id.begin(), id.end());
 }
 
-template<typename Info> std::string node_name(const Info & endpoint)
+template<typename Infos> std::vector<commissioning::graph::Endpoint> endpoint_snapshots(const Infos & endpoints)
 {
-  const auto ns = endpoint.node_namespace();
-  return (ns == "/" ? "" : ns) + "/" + endpoint.node_name();
+  std::vector<commissioning::graph::Endpoint> result;
+  result.reserve(endpoints.size());
+  for (const auto & endpoint : endpoints) {
+    result.push_back({endpoint.node_name(), endpoint.node_namespace(), endpoint.topic_type(), endpoint_gid(endpoint)});
+  }
+  return result;
 }
 
 double stamp(const builtin_interfaces::msg::Time & time)
@@ -367,7 +372,7 @@ int main(int argc, char ** argv)
         }));
     }
     double next_graph = 0, next_heartbeat = 0;
-    std::string prior_graph, prior_state;
+    std::string prior_graph, prior_state, prior_endpoint_diagnostic;
     unsigned long prior_sync_episodes = 0, prior_sync_recoveries = 0;
     heartbeat();
     while (rclcpp::ok() && guard->state != "FAULT") {
@@ -377,41 +382,31 @@ int main(int argc, char ** argv)
         const auto inputs = node->get_publishers_info_by_topic(input_topic);
         const auto outputs = node->get_publishers_info_by_topic(output_topic);
         const auto subscribers = node->get_subscriptions_info_by_topic(output_topic);
-        const size_t expected_inputs = execute ? 1 : 0, expected_outputs = execute ? 1 : 0;
-        bool transport_valid = outputs.size() == expected_outputs && subscribers.size() == 1;
-        std::string source, actuator, destination, reason = "COMMAND_GRAPH_COUNT_OR_IDENTITY";
-        if (subscribers.size() == 1) {
-          destination = endpoint_gid(subscribers[0]);
-          transport_valid &= node_name(subscribers[0]) == "/ackermann_drive" &&
-            subscribers[0].topic_type() == "geometry_msgs/msg/Twist" && !destination.empty();
-        }
-        bool source_valid = inputs.size() == expected_inputs;
-        if (execute && inputs.size() == 1) {
-          source = endpoint_gid(inputs[0]);
-          source_valid &= node_name(inputs[0]) == "/phase_a_commissioning_source" &&
-            inputs[0].topic_type() == "geometry_msgs/msg/Twist" && !source.empty();
-        }
+        // Classify and record the same three graph-query results. No diagnostic
+        // re-query, retry or normalization may change the authority decision.
+        const commissioning::graph::Snapshot graph{
+          endpoint_snapshots(inputs), endpoint_snapshots(outputs), endpoint_snapshots(subscribers)};
+        std::string own_gid;
         if (execute && outputs.size() == 1) {
-          actuator = endpoint_gid(outputs[0]);
           const auto raw = publisher->get_gid();
-          transport_valid &= node_name(outputs[0]) == "/phase_a_ackermann_guard" &&
-            outputs[0].topic_type() == "geometry_msgs/msg/Twist" &&
-            actuator == gid_hex(std::begin(raw.data), std::end(raw.data)) && !actuator.empty();
+          own_gid = gid_hex(std::begin(raw.data), std::end(raw.data));
         }
-        const bool valid = source_valid && transport_valid;
-        if (inputs.size() > expected_inputs || outputs.size() > expected_outputs || subscribers.size() > 1 ||
-          (inputs.size() == 1 && !source_valid) ||
-          (subscribers.size() == 1 && (node_name(subscribers[0]) != "/ackermann_drive" ||
-          subscribers[0].topic_type() != "geometry_msgs/msg/Twist")) ||
-          (outputs.size() == 1 && execute && !transport_valid && subscribers.size() == 1)) {
+        const auto assessment = commissioning::graph::assess_graph(execute, graph, own_gid);
+        const auto diagnostic = commissioning::graph::details_json(execute, graph, assessment, own_gid);
+        if (diagnostic != prior_endpoint_diagnostic || assessment.terminal) {
+          evidence->event(commissioning::graph::diagnostic_json(
+            run_id, monotonic(), execute, graph, assessment, own_gid));
+          prior_endpoint_diagnostic = diagnostic;
+        }
+        if (assessment.terminal) {
           guard->fault("UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS");
         }
-        guard->observe_graph(now, valid, source, actuator, destination, reason,
-          transport_valid && execute && inputs.empty());
-        const auto graph_record = "{\"event\":\"GRAPH\",\"valid\":" + std::string(valid ? "true" : "false") +
+        guard->observe_graph(now, assessment.valid, assessment.source, assessment.actuator,
+          assessment.destination, "COMMAND_GRAPH_COUNT_OR_IDENTITY", assessment.source_pending);
+        const auto graph_record = "{\"event\":\"GRAPH\",\"valid\":" + std::string(assessment.valid ? "true" : "false") +
           ",\"input_publishers\":" + std::to_string(inputs.size()) + ",\"output_publishers\":" + std::to_string(outputs.size()) +
-          ",\"output_subscribers\":" + std::to_string(subscribers.size()) + ",\"input_gid\":" + quote(source) +
-          ",\"output_gid\":" + quote(actuator) + ",\"subscriber_gid\":" + quote(destination) + "}";
+          ",\"output_subscribers\":" + std::to_string(subscribers.size()) + ",\"input_gid\":" + quote(assessment.source) +
+          ",\"output_gid\":" + quote(assessment.actuator) + ",\"subscriber_gid\":" + quote(assessment.destination) + "}";
         if (graph_record != prior_graph) {evidence->event(graph_record); prior_graph = graph_record;}
         next_graph = now + 0.1;
       }
