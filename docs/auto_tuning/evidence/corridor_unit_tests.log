@@ -1,0 +1,23 @@
+test_collision_projection_must_fit_inspection_margin (test_corridor_audit.CorridorTests.test_collision_projection_must_fit_inspection_margin) ... ok
+test_collision_size_is_not_a_physical_edge_for_ode_plane (test_corridor_audit.CorridorTests.test_collision_size_is_not_a_physical_edge_for_ode_plane) ... ok
+test_exact_world_heading_footprint_margin_and_guard_disk (test_corridor_audit.CorridorTests.test_exact_world_heading_footprint_margin_and_guard_disk) ... ok
+test_heartbeat_clock_is_sampled_after_reading_snapshot (test_corridor_audit.CorridorTests.test_heartbeat_clock_is_sampled_after_reading_snapshot) ... ok
+test_image_files_without_runtime_pose_remain_unverified (test_corridor_audit.CorridorTests.test_image_files_without_runtime_pose_remain_unverified) ... ok
+test_nested_or_new_world_models_are_not_ignored (test_corridor_audit.CorridorTests.test_nested_or_new_world_models_are_not_ignored) ... ok
+test_output_private_owned_new_file_and_no_overwrite (test_corridor_audit.CorridorTests.test_output_private_owned_new_file_and_no_overwrite) ... ok
+test_publisher_stale_heartbeat_and_foreign_run_rejected (test_corridor_audit.CorridorTests.test_publisher_stale_heartbeat_and_foreign_run_rejected) ... ok
+test_query_is_fixed_read_only_and_bounded (test_corridor_audit.CorridorTests.test_query_is_fixed_read_only_and_bounded) ... ok
+test_repo_without_external_models_cannot_claim_clear (test_corridor_audit.CorridorTests.test_repo_without_external_models_cannot_claim_clear) ... ok
+test_runtime_edited_world_is_rejected (test_corridor_audit.CorridorTests.test_runtime_edited_world_is_rejected) ... ok
+test_settled_height_roll_or_position_mismatch_rejected (test_corridor_audit.CorridorTests.test_settled_height_roll_or_position_mismatch_rejected) ... ok
+test_source_mismatch_and_execute_mode_cannot_query (test_corridor_audit.CorridorTests.test_source_mismatch_and_execute_mode_cannot_query) ... ok
+test_timeout_nonzero_exit_and_nonfinite_poses_rejected (test_corridor_audit.CorridorTests.test_timeout_nonzero_exit_and_nonfinite_poses_rejected) ... ok
+test_unknown_collision_and_heightmap_are_not_flat_floor (test_corridor_audit.CorridorTests.test_unknown_collision_and_heightmap_are_not_flat_floor) ... ok
+test_unreviewed_home_model_cache_is_rejected (test_corridor_audit.CorridorTests.test_unreviewed_home_model_cache_is_rejected) ... ok
+test_zero_exit_with_error_text_is_not_a_valid_pose (test_corridor_audit.CorridorTests.test_zero_exit_with_error_text_is_not_a_valid_pose) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.143s
+
+OK
+{"status": "CORRIDOR_UNVERIFIED", "output": "/tmp/tmpazu2mnwd/audit.json", "reasons": []}

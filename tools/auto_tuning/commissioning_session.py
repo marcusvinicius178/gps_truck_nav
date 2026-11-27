@@ -33,8 +33,8 @@ CONFIG = Path('/opt/auto_tuning/config')
 def gui_environment(manifest, inherited):
     """Select an explicit display without changing ROS/DDS or Gazebo isolation."""
     mode = manifest.get('gui_mode', 'xvfb')
-    if mode not in ('xvfb', 'desktop') or (mode == 'desktop' and manifest['mode'] != 'prepare'):
-        raise ValueError('Desktop is currently restricted to read-only preparation')
+    if mode not in ('xvfb', 'desktop') or manifest['mode'] not in ('prepare', 'execute'):
+        raise ValueError('Explicit commissioning operation and reviewed GUI mode required')
     env = dict(inherited)
     env.pop('WAYLAND_DISPLAY', None)
     env.update(QT_QPA_PLATFORM='xcb', LIBGL_ALWAYS_SOFTWARE='1',
@@ -316,9 +316,9 @@ def main():
                     and 0 <= time.monotonic() - request.get('monotonic_s', 0) < 3)
             telemetry_ready = (not observer_record.get('health_reasons', ['MISSING'])
                 and observer_record.get('valid_sync_count', 0) > 0)
-            if source_started and (not gui['gui_ready'] or not telemetry_ready):
+            if source_started and (not gui_ready or not telemetry_ready):
                 raise RuntimeError('LIVE_VISUAL_OR_TELEMETRY_LOST')
-            if (manifest['mode'] == 'execute' and not source_started and gui['gui_ready'] and telemetry_ready
+            if (manifest['mode'] == 'execute' and not source_started and gui_ready and telemetry_ready
                     and adapter_record.get('observations_ready') is True and start_authorized):
                 start('source', ['python3', str(TOOLS / 'commissioning_source.py'), '--execute',
                     '--evidence-dir', str(EVIDENCE / 'source'), '--trial', manifest['trial'],

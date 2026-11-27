@@ -123,6 +123,11 @@ def verify_authorization(record, manifest, *, now_unix=None):
             or any(record.get(key) is not True for key in ('motion_authorized', 'area_confirmed_clear'))
             or any(record.get(key) != value for key, value in exact.items())):
         raise ValueError('Authorization must bind this exact prepared run, image, model and protocol')
+    gui_mode = manifest.get('gui_mode', 'xvfb')
+    if gui_mode not in ('xvfb', 'desktop') or record.get('gui_mode', 'xvfb') != gui_mode:
+        raise ValueError('Authorization must bind the requested GUI mode')
+    if gui_mode == 'desktop' and record.get('trial') != 'straight':
+        raise ValueError('Desktop commissioning currently permits only the straight trial')
     expiry = record.get('expires_at_unix')
     if (not isinstance(expiry, (int, float)) or isinstance(expiry, bool)
             or not math.isfinite(expiry) or not 0 < expiry - now_unix <= 3600):

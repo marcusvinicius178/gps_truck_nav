@@ -9,8 +9,10 @@ watches the guard and can kill only the recorded, identity-checked container.
 import argparse
 from http.server import HTTPServer
 import json
+import math
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -104,10 +106,56 @@ def verify_preparation(record, source, image):
         raise phase.PhaseError('Preparation must demonstrate read-only readiness and owned simulator termination')
 
 
+def verify_desktop_proof(directory, report, state):
+    """Bind a desktop fault proof to its own run and the exact current plant.
+
+    These are previously collected read-only artifacts, never a substitute
+    for the separate operator authorization or the live START confirmation.
+    """
+    directory = Path(directory)
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    expected = {'mode': 'prepare', 'gui_mode': 'desktop',
+                'navigation_profile': 'candidate20kmh',
+                **{key: state[key] for key in
+                   ('source', 'image_id', 'model_sha256', 'protocol_sha256')}}
+    run_id, cid = manifest.get('run_id'), manifest.get('container_id')
+    delay = report.get('fault_to_host_containment_wall_s')
+    containment = report.get('containment', {})
+    cleanup = report.get('display_cleanup', {})
+    if (any(manifest.get(key) != value or report.get(key) != value
+            for key, value in expected.items())
+            or not isinstance(run_id, str) or re.fullmatch('[0-9a-f]{32}', run_id) is None
+            or report.get('run_id') != run_id
+            or not isinstance(cid, str) or re.fullmatch('[0-9a-f]{64}', cid) is None
+            or report.get('container_id') != cid or containment.get('container_id') != cid
+            or manifest.get('fault_drill') != report.get('fault_drill')
+            or report.get('fault_drill') not in ('adapter', 'session')
+            or report.get('fault_drill_triggered') is not True
+            or report.get('fault_drill_passed') is not True
+            or type(report.get('actuator_publishers_created')) is not int
+            or report['actuator_publishers_created'] != 0
+            or containment.get('status') != 'OWNED_SIMULATOR_TERMINATED'
+            or containment.get('running') is not False
+            or type(containment.get('pid')) is not int or containment['pid'] != 0
+            or not isinstance(delay, (int, float)) or isinstance(delay, bool)
+            or not math.isfinite(delay) or not 0 <= delay < 3
+            or cleanup.get('status') != 'DESKTOP_ACCESS_REVOKED'
+            or cleanup.get('run_id') != run_id
+            or type(cleanup.get('guardian_returncode')) is not int
+            or cleanup['guardian_returncode'] != 0
+            or cleanup.get('authorization_revoked') is not True
+            or cleanup.get('credentials_removed') is not True):
+        raise phase.PhaseError('Desktop proof identity, containment or credential cleanup invalid')
+    return {'run_id': run_id, 'fault_drill': report['fault_drill'],
+            'gui_mode': 'desktop', 'container_id': cid,
+            'manifest_sha256': safety.digest(directory / 'manifest.json'),
+            'report_sha256': safety.digest(directory / 'commissioning_report.json')}
+
+
 def run(args):
     gui_mode = getattr(args, 'gui_mode', 'xvfb')
-    if gui_mode not in ('xvfb', 'desktop') or (gui_mode == 'desktop' and args.operation != 'prepare'):
-        raise phase.PhaseError('Desktop is currently restricted to read-only preparation')
+    if gui_mode not in ('xvfb', 'desktop') or args.operation not in ('prepare', 'execute'):
+        raise phase.PhaseError('Explicit commissioning operation and reviewed GUI mode required')
     repo, output = args.repo.resolve(), args.output_dir.absolute()
     if (output.exists() or output.is_symlink() or output.resolve().is_relative_to(repo)
             or any(c in str(output) for c in (',', '\r', '\n'))):
@@ -154,6 +202,13 @@ def run(args):
             proofs = {item.get('fault_drill'): item for item in (report, other)}
             if set(proofs) != {'adapter', 'session'} or any(x.get('fault_drill_passed') is not True for x in proofs.values()):
                 raise phase.PhaseError('Both adapter-loss and session-loss read-only containment proofs are required')
+            if any(item.get('gui_mode', 'xvfb') != gui_mode for item in proofs.values()):
+                raise phase.PhaseError('Both containment proofs must use the requested GUI mode')
+            if gui_mode == 'desktop':
+                state['desktop_proofs'] = [verify_desktop_proof(directory, record, state)
+                    for directory, record in ((args.prepare_dir, report), (args.watchdog_proof_dir, other))]
+                if len({proof['run_id'] for proof in state['desktop_proofs']}) != 2:
+                    raise phase.PhaseError('Desktop containment proofs require distinct run IDs')
             if (prepared['model_sha256'] != state['model_sha256']
                     or prepared['protocol_sha256'] != state['protocol_sha256']):
                 raise phase.PhaseError('Prepared model or protocol changed')
@@ -240,7 +295,9 @@ def run(args):
                         if gui_mode == 'desktop':
                             read_desktop_runtime(output, state)
                             print('Gazebo e RViz disponíveis no desktop: use Alt-Tab e os controles de câmera.', flush=True)
-                            print('Somente observação. Ctrl-C encerra esta simulação; fechar uma janela provoca contenção.', flush=True)
+                            print('Somente observação.' if args.operation == 'prepare' else
+                                  'Aguardando START manual para o único trecho autorizado.', flush=True)
+                            print('Ctrl-C encerra esta simulação; fechar uma janela provoca contenção.', flush=True)
                         else:
                             visual.read_frame(output)
                             token = uuid.uuid4().hex
@@ -253,8 +310,15 @@ def run(args):
                         gui_announced = True
                     except ValueError:
                         pass
-                if (args.operation == 'execute' and gui_announced and guard.get('telemetry_ready') is True
-                        and adapter.get('observations_ready') is True and not prompt_started):
+                start_ready = (gui_announced and guard.get('telemetry_ready') is True
+                               and adapter.get('observations_ready') is True)
+                if args.operation == 'execute' and gui_mode == 'desktop' and start_ready:
+                    try:
+                        read_desktop_runtime(output, state)
+                        start_ready = guard.get('gui_ready') is True and guard.get('gui_mode') == 'desktop'
+                    except (OSError, ValueError):
+                        start_ready = False
+                if args.operation == 'execute' and start_ready and not prompt_started:
                     def request_start():
                         try:
                             answer = input('Confirme a imagem ao vivo e a área livre. Digite START para iniciar este único trecho: ')
@@ -265,6 +329,8 @@ def run(args):
                     threading.Thread(target=request_start, daemon=True).start()
                     prompt_started = True
                 if operator_started.is_set() and not (output / 'operator_start.json').exists():
+                    if not start_ready:
+                        raise phase.PhaseError('START_READINESS_LOST')
                     safety.atomic_private(output / 'operator_start.json', {
                         'run_id': state['run_id'], 'authorization_id': state['authorization_id'],
                         'monotonic_s': time.monotonic()})
@@ -363,8 +429,8 @@ def main(argv=None):
             p.add_argument('--' + option, type=Path, required=True)
         p.add_argument('--port', type=int, default=8765)
         p.add_argument('--duration', type=float, default=120 if name == 'prepare' else 60)
+        p.add_argument('--gui-mode', choices=('xvfb', 'desktop'), default='xvfb')
         if name == 'prepare':
-            p.add_argument('--gui-mode', choices=('xvfb', 'desktop'), default='xvfb')
             p.add_argument('--fault-drill', choices=('none', 'adapter', 'session'), default='none')
         else:
             for option in ('prepare-dir', 'watchdog-proof-dir', 'authorization'):

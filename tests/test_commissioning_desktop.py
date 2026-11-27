@@ -48,15 +48,15 @@ class DesktopCliTests(unittest.TestCase):
                 host.main(self.prepare_arguments() + ['--gui-mode', 'remote-web-input'])
         run.assert_not_called()
 
-    def test_execute_cli_cannot_enable_desktop(self):
+    def test_execute_cli_accepts_explicit_desktop_without_starting_runtime(self):
         arguments = self.prepare_arguments()
         arguments[0] = 'execute'
         arguments += ['--prepare-dir', '/synthetic/prepared', '--watchdog-proof-dir', '/synthetic/proof',
                       '--authorization', '/synthetic/not-created.json', '--gui-mode', 'desktop']
-        with contextlib.redirect_stderr(io.StringIO()), patch.object(host, 'run') as run:
-            with self.assertRaises(SystemExit):
-                host.main(arguments)
-        run.assert_not_called()
+        with patch.object(host, 'run', return_value=0) as run:
+            self.assertEqual(host.main(arguments), 0)
+        self.assertEqual((run.call_args.args[0].operation, run.call_args.args[0].gui_mode),
+                         ('execute', 'desktop'))
 
 
 class FakeDesktop:
@@ -244,13 +244,18 @@ class DesktopHostTests(unittest.TestCase):
                 self.assertEqual(report['actuator_publishers_created'], 0)
                 self.assert_containment_before_revoke(events)
 
-    def test_direct_execute_call_cannot_bypass_cli_desktop_restriction(self):
-        args = self.args(operation='execute', gui_mode='desktop')
+    def test_direct_execute_call_cannot_bypass_preparation_and_authorization(self):
+        args = self.args(operation='execute', gui_mode='desktop',
+                         prepare_dir=self.root / 'absent-preparation',
+                         watchdog_proof_dir=self.root / 'absent-proof',
+                         authorization=self.root / 'absent-authorization.json')
         with patch.object(host.desktop_display.DesktopSession, 'start') as start:
-            with self.assertRaises(host.phase.PhaseError):
-                host.run(args)
+            code, report = fixtures.CommissioningHostTests.run_host(self, args)
+        self.assertEqual(code, 2)
+        self.assertEqual(report['status'], 'FAILED')
         start.assert_not_called()
-        self.assertFalse(args.output_dir.exists())
+        self.assertFalse((args.output_dir / 'authorization.json').exists())
+        self.assertFalse((args.output_dir / 'operator_start.json').exists())
 
     def test_default_xvfb_does_not_initialize_host_display(self):
         with patch.object(host.desktop_display.DesktopSession, 'start') as start:
@@ -297,9 +302,16 @@ class DesktopSessionConfigurationTests(unittest.TestCase):
                     'desktop': {'display': display, 'machine': 'arocs-' + 'a' * 12}},
                     {'DISPLAY': display, 'XAUTHORITY': auth})
 
-    def test_container_also_rejects_desktop_execution(self):
+    def test_container_requires_authenticated_display_during_desktop_execution(self):
         with self.assertRaises(ValueError):
             session.gui_environment({'mode': 'execute', 'gui_mode': 'desktop'}, {})
+        manifest = {'mode': 'execute', 'gui_mode': 'desktop',
+                    'desktop': {'display': ':1', 'machine': 'arocs-' + 'a' * 12}}
+        result = session.gui_environment(manifest,
+            {'DISPLAY': ':1', 'XAUTHORITY': '/run/nav2-desktop.Xauthority'})
+        self.assertEqual(result['DISPLAY'], ':1')
+        self.assertEqual(result['ROS_LOCALHOST_ONLY'], '1')
+        self.assertEqual(result['ROS_DOMAIN_ID'], '71')
 
     def test_desktop_rviz_changes_only_camera_tool_and_preserves_source(self):
         import yaml
