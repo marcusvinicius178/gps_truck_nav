@@ -3,6 +3,31 @@
 
 namespace commissioning
 {
+// ARMED with zero output is not permission to reconcile during actual motion.
+inline bool armed_clock_self_test()
+{
+  const Geometry g{6.816500073351341, 2.598120190224205, -1.299, 20,
+    .4797896546711007, -.524, .524, -.524, .524};
+  Guard guard(g, true, 100, 30);
+  for (int i = 0; i <= 22; ++i) {
+    const double now = 100 + i * .05, stamp = 26.254041 + (i - 22) * .05;
+    guard.observe_clock(stamp, now); guard.observe_odom(stamp, now, 0, 0, 0, 0);
+    guard.observe_joints(stamp, now, 0, 0); guard.observe_graph(now, true, "source", "self", "plugin", "");
+    guard.command({0, 0, 0, 0, 0, 0}, "source", now, now);
+  }
+  if (guard.state != "ARMED" || guard.motion_committed) {return false;}
+  guard.observe_odom(26.360697, 101.102, 0, 0, 0, 0);
+  guard.observe_joints(26.360697, 101.103, 0, 0);
+  if (guard.command({0, 0, 0, 0, 0, 0}, "source", 101.104, 101.104) ||
+    guard.state != "ARMING" || !guard.clock_sync_pending) {return false;}
+  auto persistent = guard;
+  persistent.poll(101.203, 101.203);
+  guard.observe_clock(26.367363, 101.105); guard.poll(101.105, 101.105);
+  return persistent.fault_reason == "SENSOR_CLOCK_SYNC_TIMEOUT" &&
+    guard.state == "ARMING" && !guard.clock_sync_pending && guard.clock_sync_recoveries == 1 &&
+    !guard.observations_ready(101.105, 101.105);
+}
+
 // Image smoke entry: no ROS, filesystem, network, timing, hardware or publication.
 // The full synthetic regression suite is tests/test_commissioning_adapter.py.
 inline bool self_test()
@@ -31,7 +56,7 @@ inline bool self_test()
   persistent.poll(3389.0931, 3389.09);
   sync.observe_clock(15.218478, 3388.995958977);
   sync.poll(3388.996, 3388.99);
-  return straight.status == "ACCEPTED" && straight.plugin_speed == .3 &&
+  return armed_clock_self_test() && straight.status == "ACCEPTED" && straight.plugin_speed == .3 &&
     curve.status == "ACCEPTED" && std::abs(curve.plugin_speed - .303897) < 1e-12 &&
     std::abs(std::tan(curve.plugin_angle) / g.wheelbase - .01) < 1e-12 &&
     reverse.status == "REJECTED" && spin.status == "REJECTED" && overspeed.status == "REJECTED" &&

@@ -50,8 +50,9 @@ struct Limits
   double clock_stall = 1.0, lease_timeout = 0.5;
   double observed_speed = 0.7, observed_yaw = 0.05, observed_steer = 0.25;
   double standstill_dwell = 1.0, future_stamp_tolerance = 0.1;
-  // Wall-time scheduling budget before arming; never expands the simulated-time window.
+  // Wall-time scheduling budget before any nonzero output; never expands the simulated-time window.
   double clock_sync_timeout = 0.1;
+  double arming_timeout = 45.0;  // Absolute from adapter start; never renewed by recovery.
   double max_travel = 10.0, max_displacement = 10.0;
 };
 
@@ -144,7 +145,11 @@ public:
   unsigned long command_count = 0, rejected_count = 0, stop_count = 0;
   bool clock_sync_pending = false;
   double clock_sync_started = absent;
+  double sync_initial_clock = absent, sync_initial_odom = absent, sync_initial_joints = absent;
+  std::string sync_initial_state;
   unsigned long clock_sync_episodes = 0, clock_sync_recoveries = 0;
+  bool motion_committed = false;  // Latched before the first nonzero output can be published.
+  double arming_deadline() const {return started_ + limits.arming_timeout;}
   Conversion last;
 
   void fault(const std::string & reason)
@@ -159,7 +164,8 @@ public:
     if (finite(clock.stamp) && sim - clock.stamp > 0.25) {
       fault("SIM_CLOCK_JUMP_EXCEEDS_COMMISSIONING_WINDOW"); return;
     }
-    if (!clock.update(sim, now)) {fault("INVALID_OR_REGRESSED_SIM_CLOCK");}
+    if (!clock.update(sim, now)) {fault("INVALID_OR_REGRESSED_SIM_CLOCK"); return;}
+    capture_clock_mismatch(now);
   }
 
   void observe_odom(double stamp, double now, double v, double w, double rear_x, double rear_y,
@@ -187,6 +193,7 @@ public:
     if (std::hypot(v, lateral_speed) <= limits.stop_band && std::abs(w) <= 0.005) {
       if (!finite(standstill_since_)) {standstill_since_ = now; standstill_stamp_ = stamp;}
     } else {standstill_since_ = absent; standstill_stamp_ = absent;}
+    capture_clock_mismatch(now);
   }
 
   void observe_joints(double stamp, double now, double left_angle, double right_angle)
@@ -200,6 +207,7 @@ public:
       std::max(std::abs(left), std::abs(right)) > limits.observed_steer) {
       fault("OBSERVED_STEERING_ENVELOPE_EXCEEDED");
     }
+    capture_clock_mismatch(now);
   }
 
   // Identity/type/count checks are performed against the ROS graph by the wrapper.
@@ -215,7 +223,7 @@ public:
       }
       have_destination_ = true; output_gid = actuator; subscriber_gid = destination;
     }
-    if (!valid) {graph_reason_ = reason; if (state == "ARMED" || state == "READY_READ_ONLY") {fault(reason);} return;}
+    if (!valid) {graph_reason_ = reason; if (armed_once_ || state == "READY_READ_ONLY") {fault(reason);} return;}
     if (have_graph_ && (source != input_gid || actuator != output_gid || destination != subscriber_gid)) {
       fault("PINNED_GRAPH_IDENTITY_CHANGED"); return;
     }
@@ -253,6 +261,10 @@ public:
       (std::hypot(speed, lateral_speed) > limits.stop_band || std::abs(yaw_rate) > 0.005)) {
       return "UNEXPECTED_MOVEMENT_IN_READ_ONLY_PREPARATION";
     }
+    if (armed_once_ && !motion_committed && (clock_sync_pending || state == "ARMING") &&
+      (std::hypot(speed, lateral_speed) > limits.stop_band || std::abs(yaw_rate) > 0.005)) {
+      return "UNEXPECTED_MOVEMENT_DURING_REQUALIFICATION";
+    }
     // Evaluate all independent protections before considering callback reconciliation.
     for (double stamp : {odom.stamp, joints.stamp}) {
       const double age = clock.stamp - stamp;
@@ -284,7 +296,20 @@ public:
     const auto reason = health(now, lease);
     const auto observation_reason = health(now, lease, true);
     last_now_ = now;
-    if (state != "ARMED") {
+    // Preserve precedence of independent health failures over command expiry.
+    if (armed_once_ && !observation_reason.empty() &&
+      !(observation_reason == "SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW" &&
+        !motion_committed && future_only_mismatch())) {
+      fault(observation_reason); return;
+    }
+    // Independent deadlines also apply during requalification, without renewal.
+    if (armed_once_ && !fresh(last_command_, now, limits.command_timeout)) {
+      fault("COMMAND_WATCHDOG_EXPIRED"); return;
+    }
+    if (state == "ARMING" && now >= arming_deadline()) {
+      fault("ARMING_DEADLINE_EXPIRED"); return;
+    }
+    if (!motion_committed) {
       const bool future_only = observation_reason == "SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW" &&
         future_only_mismatch();
       if (clock_sync_pending) {
@@ -299,15 +324,8 @@ public:
           standstill_since_ = absent; standstill_stamp_ = absent; last_zero_ = absent;
         }
       } else if (future_only) {
-        clock_sync_pending = true; ++clock_sync_episodes;
-        clock_sync_started = std::numeric_limits<double>::infinity();
-        for (const Timed * sensor : {&odom, &joints}) {
-          if (clock.stamp - sensor->stamp < -limits.future_stamp_tolerance) {
-            clock_sync_started = std::min(clock_sync_started, sensor->received);
-          }
-        }
-        // Requalify standstill and explicit zero; never retain pre-mismatch arming credit.
-        standstill_since_ = absent; standstill_stamp_ = absent; last_zero_ = absent;
+        capture_clock_mismatch(now);
+        if (state == "FAULT") {return;}
         if (!fresh(clock_sync_started, now, limits.clock_sync_timeout)) {
           fault("SENSOR_CLOCK_SYNC_TIMEOUT"); return;
         }
@@ -318,11 +336,11 @@ public:
       waiting_reason = reason;
       // A valid independent lease is mandatory even during discovery/warmup.
       if (reason == "SUPERVISOR_LEASE_EXPIRED" || reason == "WALL_DURATION_LIMIT" ||
-        reason == "MONOTONIC_CLOCK_REGRESSED" || state == "ARMED" || state == "READY_READ_ONLY" ||
+        reason == "MONOTONIC_CLOCK_REGRESSED" || armed_once_ || state == "READY_READ_ONLY" ||
         reason == "OBSERVED_MOTION_ENVELOPE_EXCEEDED" ||
         reason == "OBSERVED_STEERING_ENVELOPE_EXCEEDED" ||
         reason == "TRAVEL_OR_DISPLACEMENT_LIMIT" ||
-        now - started_ >= 45.0) {fault(reason);}
+        now >= arming_deadline()) {fault(reason);}
       return;
     }
     waiting_reason.clear();
@@ -334,7 +352,7 @@ public:
     if (!standstill) {waiting_reason = "STANDSTILL_DWELL_REQUIRED"; return;}
     if (!execute_) {state = "READY_READ_ONLY"; return;}
     if (!fresh(last_zero_, now, limits.command_timeout)) {waiting_reason = "FRESH_AUTHORIZED_ZERO_REQUIRED"; return;}
-    state = "ARMED"; last_command_ = last_zero_;
+    state = "ARMED"; armed_once_ = true; last_command_ = last_zero_;
   }
 
   // Return true only when a new output may be published. Never repeat cached commands.
@@ -352,8 +370,14 @@ public:
       return false;
     }
     if (gid.empty() || gid != input_gid) {fault("PER_MESSAGE_PUBLISHER_GID_MISMATCH"); return false;}
-    if (state != "ARMED") {
+    // Every callback follows the same reconciliation path as the outer loop.
+    // Check the previous command deadline BEFORE refreshing it with this input.
+    poll(now, lease);
+    if (state == "FAULT") {return false;}
+    if (state != "ARMED" || clock_sync_pending) {
       if (!zero) {fault("NONZERO_BEFORE_EXPLICIT_SESSION_ARMED"); return false;}
+      if (armed_once_) {last_command_ = now;}  // Valid zero input, even when output is inhibited.
+      if (clock_sync_pending) {return false;}
       last_zero_ = now;
       poll(now, lease);
       if (state != "ARMED") {return false;}
@@ -362,12 +386,40 @@ public:
     if (!reason.empty()) {fault(reason); return false;}
     if (!fresh(last_command_, now, limits.command_timeout)) {fault("COMMAND_WATCHDOG_EXPIRED"); return false;}
     last_command_ = now; last = result;
+    motion_committed |= result.plugin_speed != 0 || result.plugin_angle != 0;
     held_ = result.status == "STOP" || result.status == "HOLD";
     stop_count += held_;
     return true;
   }
 
 private:
+  void capture_clock_mismatch(double now)
+  {
+    // Latch at the FIRST local sensor/clock callback, not after spin_some has
+    // potentially replaced the offending sample. Recovery is evaluated by poll
+    // only, with lease, graph, freshness and all other protections checked.
+    if (state == "FAULT" || clock_sync_pending || !graph_observations_valid_ || !finite(clock.stamp) ||
+      !finite(odom.stamp) || !finite(joints.stamp) || !future_only_mismatch()) {return;}
+    if (motion_committed) {fault("SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW"); return;}
+    if (armed_once_ && (std::hypot(speed, lateral_speed) > limits.stop_band || std::abs(yaw_rate) > .005)) {
+      fault("SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW"); return;
+    }
+    clock_sync_pending = true; ++clock_sync_episodes;
+    sync_initial_clock = clock.stamp; sync_initial_odom = odom.stamp; sync_initial_joints = joints.stamp;
+    sync_initial_state = state;
+    clock_sync_started = std::numeric_limits<double>::infinity();
+    for (const Timed * sensor : {&odom, &joints}) {
+      if (clock.stamp - sensor->stamp < -limits.future_stamp_tolerance) {
+        clock_sync_started = std::min(clock_sync_started, sensor->received);
+      }
+    }
+    if (state == "ARMED") {state = "ARMING";}
+    standstill_since_ = absent; standstill_stamp_ = absent; last_zero_ = absent;
+    last = Conversion{}; last.reason = "SENSOR_CLOCK_SYNC_PENDING";
+    waiting_reason = last.reason;
+    if (!fresh(clock_sync_started, now, limits.clock_sync_timeout)) {fault("SENSOR_CLOCK_SYNC_TIMEOUT");}
+  }
+
   bool future_only_mismatch() const
   {
     bool future = false;
@@ -380,6 +432,7 @@ private:
     return future;
   }
 
+  bool armed_once_ = false;
   bool execute_, have_graph_ = false, graph_valid_ = false, held_ = true;
   bool have_destination_ = false, graph_observations_valid_ = false;
   bool have_origin_ = false, have_position_ = false;

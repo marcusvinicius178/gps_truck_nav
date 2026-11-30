@@ -26,15 +26,6 @@ import test_commissioning_host as base
 import test_commissioning_desktop as desktop_fixtures
 
 
-class ImmediateThread:
-    """Run only the synthetic terminal prompt; never a background GUI worker."""
-    def __init__(self, target, daemon=False):
-        self.target = target
-
-    def start(self):
-        self.target()
-
-
 class ExecutionDocker(base.FakeDocker):
     def __init__(self, output, clock, *, events, scenario='normal', telemetry_case=None,
                  bad_identity=None, telemetry_ready=True, observations_ready=True,
@@ -160,9 +151,20 @@ class DesktopExecuteTests(unittest.TestCase):
                     answer='START', telemetry_ready=True, observations_ready=True,
                     delayed_start_loss=None):
         events, displays, prompts, pending_prompts = [], [], [], []
-        class DeferredThread(ImmediateThread):
-            def start(self):
-                pending_prompts.append(self.target)
+        class SyntheticPrompt:
+            def __init__(self, message):
+                prompts.append(message)
+                self.ready = not delayed_start_loss
+                self.closed = False
+                pending_prompts.append(self)
+            def poll(self):
+                if self.closed or not self.ready:
+                    return False
+                self.closed = True
+                return answer == 'START'
+            def close(self):
+                self.closed = True
+                events.append('start_prompt_closed')
         def late_answer(fake):
             if not delayed_start_loss:
                 return
@@ -175,7 +177,7 @@ class DesktopExecuteTests(unittest.TestCase):
             fake.beat.update(seq=2, monotonic_s=self.clock.now)
             fake.write('guard_heartbeat.json', fake.beat)
             if pending_prompts:
-                pending_prompts.pop()()
+                pending_prompts.pop().ready = True
         def runner(output):
             fake = ExecutionDocker(output, self.clock, events=events, scenario=scenario,
                 telemetry_case=telemetry_case, bad_identity=bad_identity,
@@ -197,9 +199,6 @@ class DesktopExecuteTests(unittest.TestCase):
             display.check_alive = health
             displays.append(display)
             return display
-        def terminal(prompt):
-            prompts.append(prompt)
-            return answer
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(host.phase, 'Runner', side_effect=runner))
             stack.enter_context(patch.object(host.phase, 'docker_prefix', return_value=['fake-docker']))
@@ -209,9 +208,8 @@ class DesktopExecuteTests(unittest.TestCase):
             stack.enter_context(patch.object(host.time, 'monotonic', side_effect=self.clock.monotonic))
             stack.enter_context(patch.object(host.time, 'sleep', side_effect=self.clock.sleep))
             stack.enter_context(patch.object(host.desktop_display.DesktopSession, 'start', side_effect=display_start))
-            stack.enter_context(patch.object(host.threading, 'Thread',
-                                            DeferredThread if delayed_start_loss else ImmediateThread))
-            stack.enter_context(patch('builtins.input', side_effect=terminal))
+            stack.enter_context(patch.object(host, 'StartPrompt', SyntheticPrompt))
+            stack.enter_context(patch('builtins.input', side_effect=AssertionError('No blocking input worker')))
             browser = stack.enter_context(patch.object(host, 'HTTPServer', side_effect=AssertionError('No HTTP')))
             pixels = stack.enter_context(patch.object(host.visual, 'read_frame', side_effect=AssertionError('No pixels')))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -325,6 +323,16 @@ class DesktopExecuteTests(unittest.TestCase):
         self.assertEqual(code, 130)
         self.assertEqual(report['status'], 'CANCELLED')
         self.assertEqual(report['reason'], 'OPERATOR_CANCELLED')
+        self.assert_contained_and_revoked(report, events)
+
+    def test_cancel_while_start_is_pending_closes_prompt_after_containment(self):
+        args = self.create_synthetic_inputs()
+        code, report, events, _, prompts = self.run_execute(args, scenario='cancel', answer='')
+        self.assertEqual(code, 130)
+        self.assertEqual(len(prompts), 1)
+        self.assertFalse((args.output_dir / 'operator_start.json').exists())
+        self.assertEqual(events.count('start_prompt_closed'), 1)
+        self.assertLess(events.index('kill_owned_simulator'), events.index('start_prompt_closed'))
         self.assert_contained_and_revoked(report, events)
 
     def test_finalizing_can_close_windows_before_observer_flush_finishes(self):

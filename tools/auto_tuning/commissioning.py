@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -31,6 +32,42 @@ import desktop_display
 
 
 MODEL = 'config/auto_tuning/plant_candidate/models/arocs_truck_candidate/model.sdf'
+
+
+class StartPrompt:
+    """One bounded, nonblocking terminal line; no stdin worker to survive shutdown.
+
+    Do not call input()/readline(): a partial line on a readable pipe can block.
+    Read at most 129 bytes per supervisor iteration without changing fd flags.
+    The host loop remains the sole owner of accepting START and writing its file.
+    """
+    def __init__(self, message, stream=None):
+        self.fd = (sys.stdin if stream is None else stream).fileno()
+        self.buffer = bytearray()
+        self.closed = False
+        print(message, end='', flush=True)
+
+    def poll(self):
+        if self.closed:
+            return False
+        for _ in range(129):
+            if not select.select([self.fd], [], [], 0)[0]:
+                return False
+            value = os.read(self.fd, 1)
+            if not value or value == b'\n':
+                answer = value == b'\n' and self.buffer == b'START'
+                self.close()
+                return answer
+            self.buffer.extend(value)
+            if len(self.buffer) > 128:
+                self.close()
+                return False
+        return False
+
+    def close(self):
+        # Borrowed stdin belongs to the caller; never close or change its flags.
+        self.closed = True
+        self.buffer.clear()
 
 
 def read_desktop_runtime(output, state):
@@ -171,7 +208,7 @@ def run(args):
     server = thread = None
     desktop = None
     display_cleanup = None
-    operator_started, prompt_started = threading.Event(), False
+    operator_started, start_prompt = False, None
     reason = 'DURATION_LIMIT_REACHED'
     ready_seen, drill_triggered, drill_time, publisher_count = False, False, None, None
     failure = None
@@ -318,17 +355,15 @@ def run(args):
                         start_ready = guard.get('gui_ready') is True and guard.get('gui_mode') == 'desktop'
                     except (OSError, ValueError):
                         start_ready = False
-                if args.operation == 'execute' and start_ready and not prompt_started:
-                    def request_start():
-                        try:
-                            answer = input('Confirme a imagem ao vivo e a área livre. Digite START para iniciar este único trecho: ')
-                            if answer == 'START':
-                                operator_started.set()
-                        except EOFError:
-                            pass
-                    threading.Thread(target=request_start, daemon=True).start()
-                    prompt_started = True
-                if operator_started.is_set() and not (output / 'operator_start.json').exists():
+                if args.operation == 'execute' and start_ready and start_prompt is None:
+                    deadline = adapter.get('arming_deadline_monotonic_s')
+                    remaining = (f' Restam {max(0., deadline - time.monotonic()):.1f} s de ARMING.'
+                                 if isinstance(deadline, (int, float)) and math.isfinite(deadline) else '')
+                    start_prompt = StartPrompt('Confirme a imagem ao vivo e a área livre.' + remaining +
+                        ' Digite START para iniciar este único trecho: ')
+                if start_prompt is not None and start_prompt.poll():
+                    operator_started = True
+                if operator_started and not (output / 'operator_start.json').exists():
                     if not start_ready:
                         raise phase.PhaseError('START_READINESS_LOST')
                     safety.atomic_private(output / 'operator_start.json', {
@@ -360,6 +395,8 @@ def run(args):
             containment = stop_owned(output, state, runner=runner, docker=docker)
         except Exception as error:
             failure = 'INDEPENDENT_STOP_NOT_CONFIRMED: ' + str(error)
+        if start_prompt is not None:
+            start_prompt.close()
         containment_delay = time.monotonic() - drill_time if drill_time else None
         if drill_triggered and containment_delay >= 3:
             failure = 'FAULT_CONTAINMENT_EXCEEDED_3_WALL_SECONDS'

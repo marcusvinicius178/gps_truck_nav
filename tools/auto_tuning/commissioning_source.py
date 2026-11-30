@@ -174,6 +174,7 @@ class SourceTimeline:
         self.sim = self.clock_received = self.clock_advanced = self.run_start_sim = None
         self.phase = 'WAITING_FOR_ADAPTER'
         self.last_tick_sim = None
+        self.motion_requested = False
 
     def observe_clock(self, sim, now):
         if not finite(sim) or sim < 0 or not finite(now) or now < self.last_wall:
@@ -204,13 +205,22 @@ class SourceTimeline:
                 return 0.0, 0.0
             self.run_start_sim = self.sim
         elif not adapter_armed:
-            raise SourceError('Adapter disarmed during trial; no automatic restart')
+            if self.motion_requested:
+                raise SourceError('Adapter disarmed during trial; no automatic restart')
+            # No nonzero request has ever left this source: discard the initial
+            # zero-only timeline and wait for a fresh adapter qualification.
+            # Wall deadlines are never reset and no queued command is replayed.
+            self.run_start_sim = None
+            self.phase = 'WAITING_FOR_ADAPTER'
+            return 0.0, 0.0
         elapsed = self.sim - self.run_start_sim
         if elapsed >= MAX_RUN_SIM_SECONDS:
             raise SourceError('Source simulation-duration bound reached')
         self.phase = ('RUNNING' if elapsed < COMMAND_SECONDS else
                       'STOPPING' if elapsed < COMPLETE_SECONDS else 'COMPLETE')
-        return command_at(self.plan['trial'], elapsed)
+        command = command_at(self.plan['trial'], elapsed)
+        self.motion_requested |= any(value != 0 for value in command)
+        return command
 
 
 def execute(args):
@@ -284,7 +294,7 @@ def execute(args):
                           'monotonic_s': now, 'sim_seconds': timeline.sim,
                           'run_start_sim_seconds': timeline.run_start_sim, 'state': timeline.phase,
                           'requested_speed_mps': speed, 'requested_yaw_rate_rps': yaw,
-                          'command_count': count, 'fault': None,
+                          'command_count': count, 'motion_requested': timeline.motion_requested, 'fault': None,
                           'physical_stop_verified': False, 'mission_ready': False}
                 stream.write(json.dumps(record, allow_nan=False) + '\n')
                 stream.flush()

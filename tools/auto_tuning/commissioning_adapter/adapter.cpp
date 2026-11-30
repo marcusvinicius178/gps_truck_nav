@@ -73,7 +73,13 @@ std::string temporal_snapshot(const commissioning::Guard & guard)
     ",\"clock_sync_started_monotonic_s\":" + number(guard.clock_sync_started) +
     ",\"clock_sync_deadline_monotonic_s\":" + number(guard.clock_sync_started + guard.limits.clock_sync_timeout) +
     ",\"clock_sync_episodes\":" + std::to_string(guard.clock_sync_episodes) +
-    ",\"clock_sync_recoveries\":" + std::to_string(guard.clock_sync_recoveries);
+    ",\"clock_sync_recoveries\":" + std::to_string(guard.clock_sync_recoveries) +
+    ",\"sync_initial_clock_s\":" + number(guard.sync_initial_clock) +
+    ",\"sync_initial_odom_s\":" + number(guard.sync_initial_odom) +
+    ",\"sync_initial_joint_s\":" + number(guard.sync_initial_joints) +
+    ",\"sync_initial_state\":" + quote(guard.sync_initial_state) +
+    ",\"motion_committed\":" + (guard.motion_committed ? "true" : "false") +
+    ",\"arming_deadline_monotonic_s\":" + number(guard.arming_deadline());
 }
 
 template<typename Iterator> std::string gid_hex(Iterator first, Iterator last)
@@ -287,7 +293,7 @@ int main(int argc, char ** argv)
       "\"observed_speed_mps\":0.7,\"observed_yaw_rate_rps\":0.05,\"observed_joint_rad\":0.25,"
       "\"command_timeout_s\":0.25,\"observation_timeout_s\":0.5,\"lease_timeout_s\":0.5,"
       "\"clock_stall_s\":1.0,\"clock_forward_jump_s\":0.25,\"sensor_future_window_s\":0.1,"
-      "\"pre_arm_clock_sync_timeout_wall_s\":0.1,"
+      "\"pre_motion_clock_sync_timeout_wall_s\":0.1,\"arming_timeout_wall_s\":45.0,"
       "\"standstill_dwell_wall_s\":1.0,\"standstill_stamp_progress_s\":0.5,"
       "\"max_travel_m\":10.0,\"max_displacement_m\":10.0}}");
     if (execute) {
@@ -308,6 +314,7 @@ int main(int argc, char ** argv)
         const bool accepted = guard->command(values, gid, now, snapshot.lease);
         if (accepted && publisher) {output();}
         evidence->event("{\"event\":\"COMMAND\",\"monotonic_s\":" + number(now) +
+          ",\"run_id\":" + quote(run_id) + "," + temporal_snapshot(*guard) +
           ",\"sim_s\":" + number(guard->clock.stamp) + ",\"source_gid\":" + quote(gid) +
           ",\"source_timestamp_raw\":" + std::to_string(info.get_rmw_message_info().source_timestamp) +
           ",\"requested_xyz_rpy\":" + array_json(values) + ",\"published\":" + (accepted ? "true" : "false") +

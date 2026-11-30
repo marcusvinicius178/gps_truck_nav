@@ -319,12 +319,15 @@ int main(int argc, char ** argv)
     auto g = warm(); observed_mismatch(g); g.poll(fault_snapshot, fault_snapshot);
     CHECK(!g.command(command(), "source", fault_snapshot + .001, fault_snapshot + .001));
     CHECK(g.fault_reason == "UNEXPECTED_COMMAND_IN_READ_ONLY_PREPARATION");
-  } else if (test == "armed_poll_mismatch_faults_immediately") {
+  } else if (test == "after_nonzero_poll_mismatch_faults_immediately") {
     auto g = warm(true, true); CHECK(g.state == "ARMED");
+    CHECK(g.command(command(.3), "source", wall, wall));
     observed_mismatch(g); g.poll(fault_snapshot, fault_snapshot);
     CHECK(g.fault_reason == "SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW" && !g.clock_sync_pending);
-  } else if (test == "armed_command_mismatch_faults_immediately") {
-    auto g = warm(true, true); observed_mismatch(g);
+  } else if (test == "after_nonzero_command_mismatch_faults_immediately") {
+    auto g = warm(true, true);
+    CHECK(g.command(command(.3), "source", wall, wall));
+    observed_mismatch(g);
     CHECK(!g.command(command(.3), "source", fault_snapshot, fault_snapshot));
     CHECK(g.fault_reason == "SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW" && !g.clock_sync_pending);
   } else if (test == "tolerances_and_watchdogs_remain_unchanged") {
@@ -378,8 +381,8 @@ CASES = (
     "unarmed_zero_is_suppressed_during_pending",
     "wrong_per_message_gid_during_pending_faults",
     "prepare_zero_still_faults_during_pending",
-    "armed_poll_mismatch_faults_immediately",
-    "armed_command_mismatch_faults_immediately",
+    "after_nonzero_poll_mismatch_faults_immediately",
+    "after_nonzero_command_mismatch_faults_immediately",
     "tolerances_and_watchdogs_remain_unchanged",
 )
 
