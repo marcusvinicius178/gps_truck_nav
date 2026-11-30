@@ -231,7 +231,8 @@ class ProcessFinalizerTests(unittest.TestCase):
             root = Path(tmp)
             (root / 'manifest.json').write_text(json.dumps({'mode': 'prepare',
                 'navigation_profile': 'candidate20kmh', 'duration_wall_s': 10.,
-                'run_id': 'a' * 32, 'trial': 'straight', 'fault_drill': 'none'}))
+                'run_id': 'a' * 32, 'trial': 'straight', 'fault_drill': 'none',
+                'deadline_plan': safety.make_deadline_plan('a' * 32, 10., session.time.monotonic())}))
             handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
             try:
                 with patch.object(session, 'EVIDENCE', root), patch.object(sys, 'argv', ['session']), \

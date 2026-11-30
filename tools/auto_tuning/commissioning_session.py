@@ -111,49 +111,90 @@ def adapter_arguments(manifest, model, *, evidence=EVIDENCE):
     return command, parameters
 
 
-def finalize_processes(processes, manifest, sequence, adapter_record, *, evidence=EVIDENCE):
-    """Kill the plant first, then allow at most two wall seconds for telemetry."""
+def require_finalization_health(manifest, evidence):
+    safety.require_before_deadline(manifest['deadline_plan'], time.monotonic())
+    if not safety.read_lease(evidence / 'host.lease'):
+        raise RuntimeError('HOST_LEASE_EXPIRED_DURING_FINALIZATION')
+    if (evidence / 'cancel.request.json').exists():
+        raise RuntimeError('CANCELLED_DURING_FINALIZATION')
+    safety.check_terminal_evidence(evidence, manifest)
+
+
+def finalize_processes(processes, manifest, sequence, adapter_record, *, evidence=EVIDENCE,
+                       normal_completion=False, completion_timing=None):
+    """Kill first; bounded, supervised telemetry flush never extends the wall limit."""
+    cutover = time.monotonic()
+    if completion_timing is not None:
+        completion_timing['plant_stop_requested_monotonic_s'] = cutover
+    unexpected_exits = []
     # Immediately terminate the plant process group. Do not give a stale
     # Gazebo target a graceful 20-second opportunity to keep driving.
     for name in ('bringup', 'source', 'adapter', 'gazebo_gui', 'rviz_gui', 'xvfb'):
         proc = processes.get(name)
-        if proc and proc.poll() is None:
+        if proc and proc.poll() is not None:
+            unexpected_exits.append(name)
+        elif proc:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
     observer = processes.get('observer')
-    if observer and observer.poll() is None:
-        try:
-            os.killpg(observer.pid, signal.SIGINT)
-        except ProcessLookupError:
-            pass
-    # Normal completion may need a short telemetry flush. Keep the guard
-    # progressing while it supervises already-signalled processes; a hung
-    # finalizer still has a hard deadline. Faults are independently visible
-    # in guard_fault.json and can trigger immediate host containment.
-    finalization_deadline = time.monotonic() + 2
-    while any(proc.poll() is None for proc in processes.values()) and time.monotonic() < finalization_deadline:
-        sequence += 1
-        safety.atomic_private(evidence / 'guard_heartbeat.json', {
-            'run_id': manifest['run_id'], 'seq': sequence, 'monotonic_s': time.monotonic(),
-            'state': 'FINALIZING', 'pid': os.getpid(), 'ready': False,
-            'adapter': adapter_record,
-            'mode': manifest['mode'], 'mission_ready': False})
-        time.sleep(0.05)
-    observer_timed_out = observer is not None and observer.poll() is None
-    for proc in processes.values():
-        try:
-            proc.wait(timeout=0.01)
-        except subprocess.TimeoutExpired:
+    plan = manifest.get('deadline_plan')
+    finalization_deadline = min(cutover + safety.OBSERVER_FINALIZATION_LIMIT,
+                               plan['hard_deadline_monotonic_s'] if plan else float('inf'))
+
+    def check_finalization():
+        if normal_completion:
+            require_finalization_health(manifest, evidence)
+
+    try:
+        if normal_completion:
+            check_finalization()
+            if unexpected_exits or observer is None or observer.poll() is not None:
+                raise RuntimeError('REQUIRED_PROCESS_EXITED_BEFORE_FINALIZATION: ' + ','.join(unexpected_exits))
+            # Read fresh terminal snapshots after sending plant SIGKILL. Never
+            # wait on disk or telemetry before containing the plant. Receipt
+            # ages after intentional termination are not live sensor failures.
+            for component in ('adapter', 'observer'):
+                record = safety.read_heartbeat(evidence / component / (component + '_heartbeat.json'),
+                                               safety.HeartbeatWatch(manifest['run_id']))
+                if component == 'adapter':
+                    adapter_record = record
+                    if manifest['mode'] == 'prepare':
+                        require_read_only_completion(record)
+                elif record.get('health_reasons', ['MISSING']) or record.get('valid_sync_count', 0) <= 0:
+                    raise RuntimeError('TELEMETRY_NOT_READY_AT_FINALIZATION')
+        if observer and observer.poll() is None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(observer.pid, signal.SIGINT)
             except ProcessLookupError:
                 pass
-    return sequence, {
-        'observer_returncode': observer.poll() if observer is not None else None,
-        'timed_out': observer_timed_out,
-    }
+        while any(proc.poll() is None for proc in processes.values()) and time.monotonic() < finalization_deadline:
+            check_finalization()
+            sequence += 1
+            safety.atomic_private(evidence / 'guard_heartbeat.json', {
+                'run_id': manifest['run_id'], 'seq': sequence, 'monotonic_s': time.monotonic(),
+                'state': 'FINALIZING', 'pid': os.getpid(), 'ready': False,
+                'adapter': adapter_record, 'deadline_plan': plan,
+                'mode': manifest['mode'], 'mission_ready': False})
+            time.sleep(min(0.05, max(0., finalization_deadline - time.monotonic())))
+        check_finalization()
+        observer_timed_out = observer is not None and observer.poll() is None
+    finally:
+        # Even a late FAULT, cancellation, I/O error or expired lease must leave
+        # no process alive merely to preserve a normal telemetry summary.
+        for proc in processes.values():
+            try:
+                proc.wait(timeout=0.01)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if normal_completion:
+            safety.check_terminal_evidence(evidence, manifest)
+    return sequence, {'observer_returncode': observer.poll() if observer is not None else None,
+                      'timed_out': observer_timed_out}
 
 
 def main():
@@ -170,6 +211,7 @@ def main():
     bound = safety.EXECUTION_WALL_LIMIT if manifest['mode'] == 'execute' else safety.PREPARE_WALL_LIMIT
     if not 10 <= duration <= bound:
         raise ValueError('Session duration outside the reviewed wall bound')
+    deadline_plan = safety.validate_deadline_plan(manifest)
     gui_mode = manifest.get('gui_mode', 'xvfb')
     selected_environment = gui_environment(manifest, os.environ)
     os.environ.clear()
@@ -182,6 +224,7 @@ def main():
     adapter_record = {}
     fault_component = 'session'
     started = time.monotonic()
+    completion_timing = dict(deadline_plan)
 
     def signal_stop(_signum, _frame):
         interrupted.set()
@@ -214,6 +257,7 @@ def main():
                 gui.update(gui_ready=False, error=str(error), checked_monotonic_s=time.monotonic())
 
     try:
+        safety.require_before_deadline(deadline_plan, time.monotonic())
         from ament_index_python.packages import get_package_share_directory
         share = Path(get_package_share_directory('truck_bringup'))
         selected = phase.navigation_arguments('candidate20kmh')
@@ -266,6 +310,7 @@ def main():
         observer_record = {}
         while not interrupted.is_set():
             now = time.monotonic()
+            safety.require_before_deadline(deadline_plan, now)
             if authorization is not None and time.time() >= authorization['expires_at_unix']:
                 raise RuntimeError('EXECUTION_AUTHORIZATION_EXPIRED')
             cancellation = EVIDENCE / 'cancel.request.json'
@@ -301,11 +346,20 @@ def main():
                 if desktop_seen and not gui_ready:
                     raise RuntimeError('LIVE_DESKTOP_WINDOWS_LOST')
                 desktop_seen |= gui_ready
-            if now - started >= duration:
-                if manifest['mode'] == 'prepare' and manifest.get('fault_drill', 'none') == 'none':
-                    require_read_only_completion(adapter_record)
-                    if gui_mode == 'desktop' and not gui_ready:
-                        raise RuntimeError('DESKTOP_WINDOWS_NOT_CONFIRMED')
+            telemetry_ready = (not observer_record.get('health_reasons', ['MISSING'])
+                and observer_record.get('valid_sync_count', 0) > 0)
+            # Read time again after I/O; the loop-top snapshot can precede a
+            # scheduling delay. Normal completion has its own earlier target.
+            now = time.monotonic()
+            safety.require_before_deadline(deadline_plan, now)
+            if (manifest['mode'] == 'prepare' and manifest.get('fault_drill', 'none') == 'none'
+                    and now >= deadline_plan['planned_completion_monotonic_s']):
+                require_read_only_completion(adapter_record)
+                if not gui_ready or not telemetry_ready:
+                    raise RuntimeError('VISUAL_OR_TELEMETRY_NOT_READY_AT_COMPLETION')
+                if now + safety.OBSERVER_FINALIZATION_LIMIT >= deadline_plan['hard_deadline_monotonic_s']:
+                    raise RuntimeError('NORMAL_COMPLETION_BUDGET_EXHAUSTED')
+                completion_timing['normal_completion_started_monotonic_s'] = now
                 break
             operator_start = EVIDENCE / 'operator_start.json'
             start_authorized = False
@@ -314,8 +368,6 @@ def main():
                 start_authorized = (request.get('run_id') == manifest['run_id']
                     and request.get('authorization_id') == manifest.get('authorization_id')
                     and 0 <= time.monotonic() - request.get('monotonic_s', 0) < 3)
-            telemetry_ready = (not observer_record.get('health_reasons', ['MISSING'])
-                and observer_record.get('valid_sync_count', 0) > 0)
             if source_started and (not gui_ready or not telemetry_ready):
                 raise RuntimeError('LIVE_VISUAL_OR_TELEMETRY_LOST')
             if (manifest['mode'] == 'execute' and not source_started and gui_ready and telemetry_ready
@@ -339,6 +391,7 @@ def main():
                         # reports actual standstill, bounded by both wall deadlines.
                         if adapter_record.get('standstill') is True:
                             reason = 'TRIAL_COMMANDS_COMPLETE_STANDSTILL_OBSERVED'
+                            completion_timing['normal_completion_started_monotonic_s'] = time.monotonic()
                             break
                 elif now > source_deadline:
                     raise RuntimeError('SOURCE_HEARTBEAT_MISSING')
@@ -363,7 +416,10 @@ def main():
                 'mission_ready': False, 'gate0': 'NOT_YET_VERIFIED', 'gate1': 'NOT_YET_VERIFIED'})
             # Renew only after every independent guard check has completed.
             safety.atomic_private(EVIDENCE / 'supervisor.lease', f'{time.monotonic():.9f}\n')
-            time.sleep(0.05)
+            next_boundary = (deadline_plan['planned_completion_monotonic_s']
+                             if manifest['mode'] == 'prepare' and manifest.get('fault_drill', 'none') == 'none'
+                             else deadline_plan['hard_deadline_monotonic_s'])
+            time.sleep(min(0.05, max(0., next_boundary - time.monotonic())))
         if interrupted.is_set():
             reason = 'OPERATOR_OR_HOST_STOP'
     except BaseException as error:
@@ -375,22 +431,32 @@ def main():
             'independent_of_adapter': True})
     finally:
         interrupted.set()
-        sequence, observer_exit = finalize_processes(
-            processes, manifest, sequence, adapter_record, evidence=EVIDENCE)
+        normal_completion = code == 0 and safety.normal_telemetry_required(manifest, reason)
+        observer_exit = {'observer_returncode': None, 'timed_out': True}
         finalization = {'status': 'NOT_REQUIRED', **observer_exit}
-        if safety.normal_telemetry_required(manifest, reason):
-            try:
+        try:
+            sequence, observer_exit = finalize_processes(processes, manifest, sequence, adapter_record,
+                evidence=EVIDENCE, normal_completion=normal_completion, completion_timing=completion_timing)
+            finalization = {'status': 'NOT_REQUIRED', **observer_exit}
+            if normal_completion:
                 finalization = safety.telemetry_confirmation(EVIDENCE, manifest, **observer_exit)
-            except Exception as error:
-                code = 2
-                reason = f'TELEMETRY_FINALIZATION_FAILED: {type(error).__name__}: {error}'
-                finalization = {'status': 'FAILED', **observer_exit, 'error': reason}
+                require_finalization_health(manifest, EVIDENCE)
+            completion_timing['finalization_finished_monotonic_s'] = time.monotonic()
+        except BaseException as error:
+            code = 2
+            reason = f'TELEMETRY_FINALIZATION_FAILED: {type(error).__name__}: {error}'
+            finalization = {'status': 'FAILED', **observer_exit, 'error': reason}
+            safety.atomic_private(EVIDENCE / 'guard_fault.json', {
+                'run_id': manifest['run_id'], 'reason': reason, 'monotonic_s': time.monotonic(),
+                'component': 'finalization', 'independent_of_adapter': True})
         for stream in logs:
             stream.close()
         safety.atomic_private(EVIDENCE / 'session_summary.json', {
             'schema_version': 1, 'run_id': manifest['run_id'], 'mode': manifest['mode'],
             'gui_mode': gui_mode, 'desktop_windows_observed': desktop_seen,
             'reason': reason, 'read_only_ready_observed': ready,
+            'session_exit_code': code, 'error': reason if code else None,
+            'completion_timing': completion_timing,
             'telemetry_finalization': finalization,
             'bringup_launcher_terminated': processes.get('bringup') is not None and processes['bringup'].poll() is not None,
             'containment_proof': 'Host must inspect owned container Running=false and Pid=0',

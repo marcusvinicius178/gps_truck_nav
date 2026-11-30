@@ -20,7 +20,95 @@ PROCESS_HEARTBEAT_TIMEOUT = 0.75
 STARTUP_TIMEOUT = 90.0
 EXECUTION_WALL_LIMIT = 60.0
 PREPARE_WALL_LIMIT = 180.0
+# Reserve inside the existing wall bound: observer flush (2 s) plus scheduling,
+# summary verification and owned-container/X11 cleanup (3 s). Not an extension.
+NORMAL_COMPLETION_RESERVE = 5.0
+OBSERVER_FINALIZATION_LIMIT = 2.0
 ROLE = 'commissioning'
+
+
+def make_deadline_plan(run_id, duration, now):
+    if (not isinstance(run_id, str) or not re.fullmatch('[0-9a-f]{32}', run_id)
+            or any(type(value) not in (int, float) or not math.isfinite(value)
+                   for value in (duration, now)) or not 10 <= duration <= PREPARE_WALL_LIMIT or now < 0):
+        raise ValueError('INVALID_DEADLINE_PLAN')
+    return {'run_id': run_id, 'started_monotonic_s': now,
+            'planned_completion_monotonic_s': now + duration - NORMAL_COMPLETION_RESERVE,
+            'hard_deadline_monotonic_s': now + duration}
+
+
+def validate_deadline_plan(manifest):
+    plan = manifest.get('deadline_plan')
+    if not isinstance(plan, dict):
+        raise ValueError('DEADLINE_PLAN_MISSING')
+    expected = make_deadline_plan(manifest['run_id'], manifest['duration_wall_s'],
+                                  plan.get('started_monotonic_s'))
+    if plan != expected:
+        raise ValueError('DEADLINE_PLAN_MISMATCH')
+    if manifest['mode'] == 'execute' and manifest['duration_wall_s'] > EXECUTION_WALL_LIMIT:
+        raise ValueError('EXECUTION_WALL_DURATION_INVALID')
+    return plan
+
+
+def require_before_deadline(plan, now):
+    if type(now) not in (int, float) or not math.isfinite(now) or now < plan['started_monotonic_s']:
+        raise ValueError('MONOTONIC_DEADLINE_CLOCK_INVALID')
+    if now >= plan['hard_deadline_monotonic_s']:
+        raise RuntimeError('WALL_DURATION_LIMIT')
+
+
+def verify_completion_timing(summary, manifest, now):
+    plan = validate_deadline_plan(manifest)
+    require_before_deadline(plan, now)
+    timing = summary.get('completion_timing')
+    if (not isinstance(timing, dict) or any(timing.get(key) != value for key, value in plan.items())
+            or type(summary.get('session_exit_code')) is not int or summary['session_exit_code'] != 0
+            or 'error' not in summary or summary['error'] is not None):
+        raise ValueError('NORMAL_COMPLETION_TIMING_OR_EXIT_INVALID')
+    keys = ('normal_completion_started_monotonic_s', 'plant_stop_requested_monotonic_s',
+            'finalization_finished_monotonic_s')
+    values = [timing.get(key) for key in keys]
+    if (any(type(value) not in (int, float) or not math.isfinite(value) for value in values)
+            or not plan['started_monotonic_s'] <= values[0] <= values[1] <= values[2] <= now
+            or values[2] >= plan['hard_deadline_monotonic_s']
+            or (manifest['mode'] == 'prepare' and values[0] < plan['planned_completion_monotonic_s'])):
+        raise ValueError('NORMAL_COMPLETION_TIMING_INVALID')
+    return timing
+
+
+def check_terminal_evidence(evidence, manifest):
+    """Recheck persistent terminal records after termination; never forgive FAULT.
+
+    No freshness requirement after intentional process termination. Live receipt
+    watchdogs are checked at the cutover, before waiting for the observer.
+    """
+    evidence = Path(evidence)
+    if (evidence / 'guard_fault.json').exists():
+        raise RuntimeError('TERMINAL_GUARD_FAULT_RECORDED')
+    for component in ('adapter', 'source', 'observer'):
+        path = evidence / component / (component + '_heartbeat.json')
+        if not path.exists():
+            continue
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            raise ValueError('TERMINAL_HEARTBEAT_INVALID_FILE')
+        record = json.loads(path.read_text())
+        if not isinstance(record, dict) or record.get('run_id') != manifest['run_id']:
+            raise ValueError('TERMINAL_HEARTBEAT_IDENTITY_INVALID')
+        if record.get('fault') or record.get('error') or record.get('state') in ('FAULT', 'STOPPED'):
+            raise RuntimeError(component.upper() + '_TERMINAL_FAULT: ' + str(record.get('fault')))
+    # A fault event can precede its atomic heartbeat replacement. Inspect it
+    # after the plant kill as well, so that narrow race cannot produce success.
+    events = evidence / 'adapter/adapter_events.jsonl'
+    if events.exists():
+        if events.is_symlink() or not events.is_file() or events.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError('TERMINAL_ADAPTER_EVENTS_INVALID_FILE')
+        with events.open() as stream:
+            for line in stream:
+                record = json.loads(line)
+                if not isinstance(record, dict):
+                    raise ValueError('TERMINAL_ADAPTER_EVENT_INVALID')
+                if record.get('state') == 'FAULT' or record.get('fault'):
+                    raise RuntimeError('ADAPTER_TERMINAL_FAULT_EVENT')
 
 
 def digest(path):

@@ -476,6 +476,7 @@ class DesktopContainerSessionTests(unittest.TestCase):
         manifest = json.loads((self.prepare / 'manifest.json').read_text())
         manifest.update(mode=mode, duration_wall_s=10., trial='straight', fault_drill='none',
             authorization_id='7' * 64,
+            deadline_plan=host.safety.make_deadline_plan(manifest['run_id'], 10., self.clock.now),
             desktop={'display': ':1', 'machine': 'arocs-' + manifest['run_id'][:12]})
         (evidence / 'manifest.json').write_text(json.dumps(manifest))
         if mode == 'execute':

@@ -36,8 +36,10 @@ def check(root):
             manifest = read(directory / 'manifest.json')
             report = read(directory / 'commissioning_report.json')
             containment = report.get('containment', {})
+            gui_mode = manifest.get('gui_mode', 'xvfb')
             if (report.get('status') != 'PREPARATION_COLLECTED' or report.get('error') is not None
                     or report.get('mode') != 'prepare' or manifest.get('mode') != 'prepare'
+                    or gui_mode not in ('xvfb', 'desktop') or report.get('gui_mode', 'xvfb') != gui_mode
                     or manifest.get('fault_drill') != drill or report.get('fault_drill') != drill
                     or report.get('run_id') != manifest.get('run_id')
                     or not isinstance(report.get('run_id'), str)
@@ -58,8 +60,17 @@ def check(root):
                     raise ValueError('Normal completion not confirmed')
                 summary = read(directory / 'session_summary.json')
                 if (summary.get('run_id') != manifest['run_id'] or summary.get('mode') != 'prepare'
-                        or summary.get('reason') != 'DURATION_LIMIT_REACHED'):
+                        or summary.get('reason') != 'DURATION_LIMIT_REACHED'
+                        or type(summary.get('session_exit_code')) is not int or summary['session_exit_code'] != 0
+                        or 'error' not in summary or summary['error'] is not None):
                     raise ValueError('Session summary identity/reason failed')
+                # This is a saved-evidence review, possibly after a reboot: use
+                # the recorded host confirmation instant, never today's clock.
+                timing = safety.verify_completion_timing(summary, manifest,
+                    report.get('normal_completion_confirmed_monotonic_s'))
+                if report.get('completion_timing') != timing:
+                    raise ValueError('Host and session completion timing differ')
+                safety.check_terminal_evidence(directory, manifest)
                 confirmation = safety.verify_telemetry_confirmation(summary, manifest, directory)
                 if report.get('telemetry_finalization') != confirmation:
                     raise ValueError('Host and session telemetry confirmations differ')
@@ -70,6 +81,16 @@ def check(root):
                         or not math.isfinite(delay) or not 0 <= delay < 3):
                     raise ValueError('Injected failure containment proof failed')
                 # A SIGSTOP proof may never complete observer finalization.
+            if gui_mode == 'desktop':
+                cleanup = read(directory / 'display_cleanup.json')
+                if (cleanup != report.get('display_cleanup')
+                        or cleanup.get('run_id') != manifest['run_id']
+                        or cleanup.get('status') != 'DESKTOP_ACCESS_REVOKED'
+                        or cleanup.get('authorization_revoked') is not True
+                        or cleanup.get('credentials_removed') is not True
+                        or type(cleanup.get('guardian_returncode')) is not int
+                        or cleanup['guardian_returncode'] != 0):
+                    raise ValueError('Desktop credential revocation not confirmed')
             for forbidden in ('authorization.json', 'authorization.used', 'operator_start.json'):
                 if (directory / forbidden).exists():
                     raise ValueError('Unexpected runtime authorization/start artifact: ' + forbidden)
@@ -79,7 +100,7 @@ def check(root):
             if not all(re.fullmatch('[0-9a-f]{64}', value) for value in identities[-1]):
                 raise ValueError('Invalid model/protocol digest')
             checks.append({'name': name, 'passed': True, 'run_id': manifest['run_id']})
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             checks.append({'name': name, 'passed': False, 'error': f'{type(error).__name__}: {error}'})
     checks.append({'name': 'same_model_and_protocol', 'passed': len(identities) == 3 and
                    len(set(identities)) == 1 and all(all(item) for item in identities)})

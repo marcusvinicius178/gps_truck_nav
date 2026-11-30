@@ -213,6 +213,9 @@ def run(args):
     ready_seen, drill_triggered, drill_time, publisher_count = False, False, None, None
     failure = None
     telemetry_finalization = None
+    completion_timing = None
+    normal_completion_confirmed_at = None
+    deadline_plan = None
     started = time.monotonic()
     try:
         source = phase.source_snapshot(repo, runner)
@@ -270,15 +273,20 @@ def run(args):
         runner.run('commissioning_create', command, capture=False)
         state['container_id'] = phase.owned_id(output / 'container.id')
         safety.verify_container(inspect_bounded(runner, docker, state['container_id'], 'created_identity'), state)
+        # The host and container share this monotonic budget. Include Docker
+        # startup in it; never add a second grace interval beyond the hard bound.
+        started = time.monotonic()
+        deadline_plan = safety.make_deadline_plan(state['run_id'], args.duration, started)
+        state['deadline_plan'] = deadline_plan
         safety.atomic_private(output / 'manifest.json', state)
         safety.atomic_private(output / 'host.lease', f'{time.monotonic():.9f}\n')
         runner.run('commissioning_start', docker + ['start', state['container_id']], timeout=10)
-        started = time.monotonic()
         watch = safety.HeartbeatWatch(state['run_id'])
         heartbeat_seen = False
         gui_announced = False
-        while time.monotonic() - started < args.duration + 5:
+        while True:
             current = time.monotonic()
+            safety.require_before_deadline(deadline_plan, current)
             cancellation = output / 'cancel.request.json'
             if cancellation.is_file():
                 if json.loads(cancellation.read_text()).get('run_id') != state['run_id']:
@@ -299,6 +307,7 @@ def run(args):
                     failure = reason
                 break
             if (output / 'session_summary.json').is_file():
+                safety.check_terminal_evidence(output, state)
                 summary = json.loads((output / 'session_summary.json').read_text())
                 if summary.get('run_id') != state['run_id'] or summary.get('mode') != args.operation:
                     raise phase.PhaseError('Session summary identity mismatch')
@@ -308,7 +317,28 @@ def run(args):
                 elif args.operation == 'prepare' and reason != 'DURATION_LIMIT_REACHED':
                     failure = reason
                 if safety.normal_telemetry_required(state, reason):
+                    # A summary cannot replace the independent live guard.
+                    # Check it before intentional host containment; a stalled
+                    # finalizer must not become successful by writing late.
+                    guard = safety.read_heartbeat(output / 'guard_heartbeat.json', watch)
+                    adapter = guard.get('adapter', {})
+                    if guard.get('fault') or guard.get('state') in ('FAULT', 'STOPPED'):
+                        raise phase.PhaseError('SESSION_GUARD_TERMINAL_AT_COMPLETION')
+                    if adapter.get('fault') or adapter.get('state') in ('FAULT', 'STOPPED'):
+                        raise phase.PhaseError('ADAPTER_TERMINAL_AT_COMPLETION')
+                    count = adapter.get('publisher_created')
+                    if type(count) is bool:
+                        publisher_count = int(count)
+                    if args.operation == 'prepare' and count is True:
+                        raise phase.PhaseError('PREPARATION_CREATED_ACTUATOR_PUBLISHER')
                     telemetry_finalization = safety.verify_telemetry_confirmation(summary, state, output)
+                    safety.verify_completion_timing(summary, state, time.monotonic())
+                    completion_timing = summary['completion_timing']
+                    # The adapter may have published a terminal record while
+                    # the observer summary was being checked. It wins over a
+                    # normal completion, including during the finalizer.
+                    safety.check_terminal_evidence(output, state)
+                    safety.require_before_deadline(deadline_plan, time.monotonic())
                 break
             guard_file = output / 'guard_heartbeat.json'
             if guard_file.exists():
@@ -384,7 +414,8 @@ def run(args):
                     raise phase.PhaseError('Fault drill did not terminate supervision within 3 wall seconds')
             elif heartbeat_seen or current - started > safety.STARTUP_TIMEOUT:
                 raise phase.PhaseError('Session guard heartbeat missing')
-            time.sleep(0.05)
+            time.sleep(max(0., min(0.05,
+                deadline_plan['hard_deadline_monotonic_s'] - time.monotonic())))
     except KeyboardInterrupt:
         reason = 'OPERATOR_CANCELLED'
     except BaseException as error:
@@ -395,6 +426,14 @@ def run(args):
             containment = stop_owned(output, state, runner=runner, docker=docker)
         except Exception as error:
             failure = 'INDEPENDENT_STOP_NOT_CONFIRMED: ' + str(error)
+        if failure is None and telemetry_finalization is not None:
+            try:
+                # Check after owned-container termination as well: a FAULT
+                # written at the summary/containment boundary is still final.
+                safety.check_terminal_evidence(output, state)
+                safety.require_before_deadline(deadline_plan, time.monotonic())
+            except Exception as error:
+                failure = reason = f'NORMAL_COMPLETION_NOT_CONFIRMED: {type(error).__name__}: {error}'
         if start_prompt is not None:
             start_prompt.close()
         containment_delay = time.monotonic() - drill_time if drill_time else None
@@ -422,6 +461,14 @@ def run(args):
                 and ((args.operation == 'prepare' and state['fault_drill'] == 'none')
                      or args.operation == 'execute') and telemetry_finalization is None):
             failure = 'NORMAL_TELEMETRY_FINALIZATION_NOT_CONFIRMED'
+        if failure is None and telemetry_finalization is not None:
+            try:
+                safety.check_terminal_evidence(output, state)
+                normal_completion_confirmed_at = time.monotonic()
+                safety.require_before_deadline(deadline_plan, normal_completion_confirmed_at)
+            except Exception as error:
+                normal_completion_confirmed_at = None
+                failure = reason = f'NORMAL_COMPLETION_NOT_CONFIRMED: {type(error).__name__}: {error}'
         # Stop the simulator before waiting for any browser worker or log I/O.
         if server:
             server.shutdown()
@@ -431,10 +478,19 @@ def run(args):
                 runner.run('container_console', docker + ['logs', state['container_id']], timeout=5, capture=False)
             except Exception:
                 pass
+        if failure is None and telemetry_finalization is not None:
+            try:
+                safety.check_terminal_evidence(output, state)
+            except Exception as error:
+                normal_completion_confirmed_at = None
+                failure = reason = f'NORMAL_COMPLETION_NOT_CONFIRMED: {type(error).__name__}: {error}'
         report = {**state, 'status': 'FAILED' if failure else 'CANCELLED' if reason == 'OPERATOR_CANCELLED' else 'PREPARATION_COLLECTED' if args.operation == 'prepare' else 'TRIAL_COLLECTED',
             'reason': reason, 'error': failure, 'read_only_ready_observed': ready_seen,
             'telemetry_finalization': telemetry_finalization,
-            'normal_telemetry_confirmed': telemetry_finalization is not None,
+            'normal_telemetry_confirmed': bool(telemetry_finalization is not None
+                and failure is None and normal_completion_confirmed_at is not None),
+            'completion_timing': completion_timing,
+            'normal_completion_confirmed_monotonic_s': normal_completion_confirmed_at,
             'actuator_publishers_created': publisher_count, 'containment': containment,
             'display_cleanup': display_cleanup,
             'fault_drill_triggered': drill_triggered,

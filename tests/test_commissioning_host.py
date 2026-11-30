@@ -71,6 +71,15 @@ class FakeDocker:
             def normal_end():
                 if self.telemetry_case == 'no_session_summary':
                     return
+                plan = state['deadline_plan']
+                if (state['mode'] == 'prepare' and self.telemetry_case != 'early_completion'
+                        and self.clock.now < plan['planned_completion_monotonic_s']):
+                    path = self.output / 'guard_heartbeat.json'
+                    beat = json.loads(path.read_text())
+                    beat.update(seq=beat['seq'] + 1, monotonic_s=self.clock.now)
+                    path.write_text(json.dumps(beat))
+                    self.clock.after_sleep = normal_end
+                    return
                 observer = self.output / 'observer'
                 observer.mkdir()
                 telemetry = {'schema_version': 1, 'run_id': state['run_id'], 'trial': state['trial'],
@@ -89,7 +98,12 @@ class FakeDocker:
                 confirmation = host.safety.telemetry_confirmation(self.output, state, 0, False)
                 summary = {'reason': ('DURATION_LIMIT_REACHED' if state['mode'] == 'prepare'
                     else 'TRIAL_COMMANDS_COMPLETE_STANDSTILL_OBSERVED'), 'mode': state['mode'],
-                    'run_id': state['run_id'], 'telemetry_finalization': confirmation}
+                    'run_id': state['run_id'], 'telemetry_finalization': confirmation,
+                    'session_exit_code': 0, 'error': None,
+                    'completion_timing': {**plan,
+                        'normal_completion_started_monotonic_s': self.clock.now,
+                        'plant_stop_requested_monotonic_s': self.clock.now,
+                        'finalization_finished_monotonic_s': self.clock.now}}
                 if self.telemetry_case == 'missing_confirmation':
                     summary.pop('telemetry_finalization')
                 elif self.telemetry_case == 'missing':
@@ -104,10 +118,50 @@ class FakeDocker:
                     confirmation['timed_out'] = True
                 elif self.telemetry_case == 'changed_after_confirmation':
                     path.write_text(json.dumps({**telemetry, 'extra': 'changed'}))
+                elif self.telemetry_case == 'missing_timing':
+                    summary.pop('completion_timing')
+                elif self.telemetry_case == 'hard_deadline':
+                    self.clock.now = plan['hard_deadline_monotonic_s']
+                elif self.telemetry_case == 'summary_and_guard_fault':
+                    (self.output / 'guard_fault.json').write_text(json.dumps({
+                        'run_id': state['run_id'], 'component': 'adapter',
+                        'reason': 'ADAPTER_FAULT: WALL_DURATION_LIMIT'}))
+                elif self.telemetry_case == 'missing_final_guard':
+                    (self.output / 'guard_heartbeat.json').unlink()
+                elif self.telemetry_case in ('stale_final_guard', 'final_guard_adapter_fault',
+                                             'final_guard_prepare_publisher'):
+                    path = self.output / 'guard_heartbeat.json'
+                    beat = json.loads(path.read_text())
+                    if self.telemetry_case == 'stale_final_guard':
+                        beat['monotonic_s'] = self.clock.now - host.safety.PROCESS_HEARTBEAT_TIMEOUT
+                    elif self.telemetry_case == 'final_guard_adapter_fault':
+                        beat['adapter'].update(state='FAULT', fault='WALL_DURATION_LIMIT')
+                    else:
+                        beat['adapter']['publisher_created'] = True
+                    path.write_text(json.dumps(beat))
                 (self.output / 'session_summary.json').write_text(json.dumps(summary))
             self.clock.after_sleep = normal_end
         elif name == 'kill_owned_simulator':
             self.info['State'] = {'Running': False, 'Pid': 0}
+            if self.telemetry_case == 'adapter_fault_at_containment':
+                state = json.loads((self.output / 'manifest.json').read_text())
+                path = self.output / 'adapter'
+                path.mkdir(exist_ok=True)
+                (path / 'adapter_heartbeat.json').write_text(json.dumps({
+                    'run_id': state['run_id'], 'seq': 1, 'monotonic_s': self.clock.now,
+                    'state': 'FAULT', 'fault': 'SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW'}))
+            elif self.telemetry_case == 'containment_crosses_deadline':
+                state = json.loads((self.output / 'manifest.json').read_text())
+                self.clock.now = state['deadline_plan']['hard_deadline_monotonic_s']
+        elif name == 'container_console':
+            if self.telemetry_case == 'fault_after_logs':
+                state = json.loads((self.output / 'manifest.json').read_text())
+                (self.output / 'guard_fault.json').write_text(json.dumps({
+                    'run_id': state['run_id'], 'component': 'adapter',
+                    'reason': 'ADAPTER_FAULT: PINNED_GRAPH_IDENTITY_CHANGED'}))
+            elif self.telemetry_case == 'logs_after_deadline':
+                state = json.loads((self.output / 'manifest.json').read_text())
+                self.clock.now = state['deadline_plan']['hard_deadline_monotonic_s'] + 1.
         elif name == 'inject_read_only_process_stall':
             state = json.loads((self.output / 'manifest.json').read_text())
             if state['fault_drill'] == 'session':
@@ -227,6 +281,49 @@ class CommissioningHostTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(report['normal_telemetry_confirmed'])
         self.assertEqual(report['telemetry_finalization']['status'], 'VERIFIED')
+
+    def test_normal_prepare_uses_shared_deadline_and_finishes_within_it(self):
+        code, report = self.run_host(self.args(duration=180.))
+        self.assertEqual(code, 0)
+        plan = report['deadline_plan']
+        self.assertEqual(plan['hard_deadline_monotonic_s'] - plan['started_monotonic_s'], 180.)
+        self.assertEqual(plan['hard_deadline_monotonic_s'] - plan['planned_completion_monotonic_s'], 5.)
+        self.assertGreaterEqual(report['completion_timing']['normal_completion_started_monotonic_s'],
+                                plan['planned_completion_monotonic_s'])
+        self.assertLess(report['normal_completion_confirmed_monotonic_s'], plan['hard_deadline_monotonic_s'])
+
+    def test_fault_or_expired_deadline_cannot_be_overruled_by_valid_telemetry(self):
+        for case in ('early_completion', 'missing_timing', 'hard_deadline',
+                     'summary_and_guard_fault', 'adapter_fault_at_containment',
+                     'containment_crosses_deadline', 'fault_after_logs'):
+            with self.subTest(case=case):
+                code, report = self.run_host(self.args(output_dir=self.root / case), telemetry_case=case)
+                self.assertEqual(code, 2)
+                self.assertEqual(report['status'], 'FAILED')
+                self.assertFalse(report['normal_telemetry_confirmed'])
+                self.assertIsNone(report['normal_completion_confirmed_monotonic_s'])
+                self.assertEqual(report['containment']['status'], 'OWNED_SIMULATOR_TERMINATED')
+
+    def test_log_collection_after_containment_does_not_extend_plant_budget(self):
+        code, report = self.run_host(self.args(), telemetry_case='logs_after_deadline')
+        self.assertEqual(code, 0)
+        self.assertLess(report['normal_completion_confirmed_monotonic_s'],
+                        report['deadline_plan']['hard_deadline_monotonic_s'])
+        self.assertEqual(report['containment']['status'], 'OWNED_SIMULATOR_TERMINATED')
+
+    def test_valid_summary_cannot_replace_fresh_safe_guard_at_completion(self):
+        for case in ('missing_final_guard', 'stale_final_guard', 'final_guard_adapter_fault',
+                     'final_guard_prepare_publisher'):
+            with self.subTest(case=case):
+                code, report = self.run_host(self.args(output_dir=self.root / case), telemetry_case=case)
+                self.assertEqual(code, 2)
+                self.assertEqual(report['status'], 'FAILED')
+                self.assertFalse(report['normal_telemetry_confirmed'])
+                self.assertIsNone(report['normal_completion_confirmed_monotonic_s'])
+                self.assertEqual(report['containment']['status'], 'OWNED_SIMULATOR_TERMINATED')
+                self.assertTrue((self.root / case / 'observer/telemetry_summary.json').is_file())
+                if case == 'final_guard_prepare_publisher':
+                    self.assertEqual(report['actuator_publishers_created'], 1)
 
     def test_mismatched_source_or_profile_blocks_before_container_creation(self):
         original = json.loads((self.probe / 'status.json').read_text())
