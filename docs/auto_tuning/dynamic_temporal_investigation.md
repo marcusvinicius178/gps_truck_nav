@@ -1,5 +1,11 @@
 # Falha temporal após atuação — investigação offline de 30/11/2026
 
+> Registro histórico da entrega `d57844f`. O ZIP completo e o relatório
+> independente foram recebidos posteriormente. A análise atual e a correção
+> separada das referências estão em
+> [Cadência de clock e referências](clock_cadence_reference_followup.md).
+> As limitações de acesso abaixo descrevem o momento daquela investigação.
+
 ## Decisão e escopo
 
 **Diagnóstico causal parcial; correção operacional não selecionada.** A evidência

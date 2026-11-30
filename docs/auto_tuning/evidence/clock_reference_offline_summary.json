@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "base_commit": "d57844febbcc0456e257f44a1e347a00e4722e2f",
+  "scope": "REFERENCE_CADENCE_FIX_PLUS_OFFLINE_DIAGNOSTICS",
+  "clock_runtime_correction": false,
+  "runtime_trace_implemented": false,
+  "test_command": "python3 -m unittest discover -s tests -v",
+  "python": "3.12.14",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "tests": 890,
+  "new_tests": 40,
+  "new_reference_tests": 16,
+  "new_archive_audit_tests": 24,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "logs": [
+    {
+      "path": "docs/auto_tuning/evidence/clock_reference_pre_review_tests.log",
+      "sha256": "4b8673033899c426eed3f0335a1a53e440811b57a8ee13ab959bbc1fb37ab1ba",
+      "tests": 889,
+      "seconds": 15.01,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "path": "docs/auto_tuning/evidence/clock_reference_unit_tests.log",
+      "sha256": "bea28d63498d3ab553203dc266f472c8a8266eb621a75916725ffab80e36d4c3",
+      "tests": 890,
+      "seconds": 16.891,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "preexisting_tracked_file_count": 343,
+  "preexisting_modified_files": [
+    "docs/auto_tuning/dynamic_temporal_investigation.md",
+    "docs/auto_tuning/dynamic_temporal_runbook.md",
+    "tools/auto_tuning/commissioning_source.py"
+  ],
+  "only_preexisting_operational_file_changed": "tools/auto_tuning/commissioning_source.py",
+  "critical_runtime_hashes": [
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/adapter.cpp",
+      "base_sha256": "aced0524a16e257d066694c01882acd070c7e2b8f8727b27863eb27033cabcde",
+      "working_sha256": "aced0524a16e257d066694c01882acd070c7e2b8f8727b27863eb27033cabcde",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/guard.hpp",
+      "base_sha256": "139efc049dbd9708636b7157011496fde45f788e44ed1353f49cedcfb9a1caed",
+      "working_sha256": "139efc049dbd9708636b7157011496fde45f788e44ed1353f49cedcfb9a1caed",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/lease_snapshot.hpp",
+      "base_sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b",
+      "working_sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/graph_diagnostics.hpp",
+      "base_sha256": "ab83757d12d5bc66ac7bf9d5f56ee1e170cc57b654373c9271ec3da441dfffee",
+      "working_sha256": "ab83757d12d5bc66ac7bf9d5f56ee1e170cc57b654373c9271ec3da441dfffee",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_source.py",
+      "base_sha256": "61eec364366f9465f679cb635316392045265b47d593e7491c0ebce0400a19d3",
+      "working_sha256": "34f26a13a1bfafb3dd21f14aa4c2897aa9ca7b67e002dff66f79e77988cf24a2",
+      "byte_identical": false
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_session.py",
+      "base_sha256": "31bd09e3fbd527876fb0189b3462517d03f8d19e4f0dd86dec696de15215f77f",
+      "working_sha256": "31bd09e3fbd527876fb0189b3462517d03f8d19e4f0dd86dec696de15215f77f",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_supervision.py",
+      "base_sha256": "9412df31b88f00b3d7e2626fcbe84f6eecd5a91e4b01b9ba1c0e8ec5dc6deee1",
+      "working_sha256": "9412df31b88f00b3d7e2626fcbe84f6eecd5a91e4b01b9ba1c0e8ec5dc6deee1",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning.py",
+      "base_sha256": "c0163b3e310e4b25968d14dc99ecb889acc78712cb49285fd8eccbca30471061",
+      "working_sha256": "c0163b3e310e4b25968d14dc99ecb889acc78712cb49285fd8eccbca30471061",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_observer.py",
+      "base_sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a",
+      "working_sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/check_r1_evidence.py",
+      "base_sha256": "40822df9f2101194157bc0b8ede1e57269651215e971d987394d6456aa31e2fd",
+      "working_sha256": "40822df9f2101194157bc0b8ede1e57269651215e971d987394d6456aa31e2fd",
+      "byte_identical": true
+    },
+    {
+      "path": "docker/auto_tuning/Dockerfile",
+      "base_sha256": "639375fd6202586e57d0feebcd9bb2544bf81eeb4024439003842ab91ed652d8",
+      "working_sha256": "639375fd6202586e57d0feebcd9bb2544bf81eeb4024439003842ab91ed652d8",
+      "byte_identical": true
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/models/arocs_truck_candidate/model.sdf",
+      "base_sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0",
+      "working_sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0",
+      "byte_identical": true
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/worlds/ctvi_plant_candidate.world",
+      "base_sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e",
+      "working_sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e",
+      "byte_identical": true
+    }
+  ],
+  "protected_critical_files_byte_identical": 12,
+  "artifact_hashes": [
+    {
+      "path": "tools/auto_tuning/commissioning_source.py",
+      "sha256": "34f26a13a1bfafb3dd21f14aa4c2897aa9ca7b67e002dff66f79e77988cf24a2"
+    },
+    {
+      "path": "tools/auto_tuning/audit_commissioning_cadence.py",
+      "sha256": "80d5c629b5d09591ed9065ce7dbf5dd3b3e8dc2cf5a7053a777e778944274ec3"
+    },
+    {
+      "path": "tests/test_commissioning_reference_cadence.py",
+      "sha256": "e890844c1dfa9e6604df359e6dd38b8411e38a0d996d8255070f33dd1ef91442"
+    },
+    {
+      "path": "tests/test_commissioning_cadence.py",
+      "sha256": "e4f60ab00767455fb7e13d4f75f4e5a02d099b6dcfb09a8e0783b393d7dd1aed"
+    },
+    {
+      "path": "docs/auto_tuning/evidence/third_trial_cadence_analysis.json",
+      "sha256": "76d1f64ae5b7a811bce95a4f03a8baa2dccb520b17307f126111995712162878"
+    },
+    {
+      "path": "docs/auto_tuning/clock_cadence_reference_followup.md",
+      "sha256": "6a14fc6765a52781f5e81f8d3135230950b1f5c66a017cf19433daf861f46917"
+    },
+    {
+      "path": "docs/auto_tuning/clock_cadence_upstream_audit.md",
+      "sha256": "ef77c7f5959ec840ffd54c85521c1e470b2bd25dd223080d1606d96b0f9a717c"
+    },
+    {
+      "path": "docs/auto_tuning/clock_reference_requalification.md",
+      "sha256": "efd5ad99211e9698be5611b4a431f1f8ba84506afdcbf205a9853e92d7dfac43"
+    },
+    {
+      "path": "docs/auto_tuning/read_only_temporal_instrumentation_plan.md",
+      "sha256": "780b799184c573d0b7c5ee7d91a29b724ff2d4e2679d1bd34b80e839f1cb1eba"
+    }
+  ],
+  "archive_audit_reproduced_exactly": true,
+  "archive_file_count": 33,
+  "archive_tree_sha256": "8fb0caef65bfe5f8d9cd78b91e839f8c79121cbc725520e08d709629783535e4",
+  "provided_inventory_hashes_verified": 29,
+  "supplied_zip_sha256": "fca9ff49999ec7047da5d9f5a7d5a5df197e98972cbc44b0e39fdb89e771da50",
+  "supplied_independent_report_sha256": "2438432b058e0f26f5fc9e32193fccdc6f94c8009d0120cd9a84743dbf902a08",
+  "validation": {
+    "python_compile": "PASS",
+    "runbook_bash_syntax_blocks": 4,
+    "runbook_blocks_executed": false,
+    "git_diff_check": "PASS",
+    "independent_review": "APPROVED_LIMITED_REFERENCE_FIX_AND_DIAGNOSTIC_DELIVERY",
+    "ros_wrapper_compiled": false,
+    "ros_or_gazebo_operated": false,
+    "image_built_or_probed": false,
+    "motion_executed": false,
+    "operational_authorization_created": false
+  },
+  "residual_risks": [
+    "Clock producer/DDS/executor contributions remain unisolated.",
+    "Mapped binary identity, startup publish_rate and actual RMW/QoS remain unverified.",
+    "Reference deduplication preserves existing valid matching coverage; it does not fill gaps.",
+    "Publish return is local submission, not proof of DDS delivery.",
+    "Command count covers completed publication/log cycles; a failing reference cycle may already have submitted its Twist.",
+    "New-image timing and operational transport validation remain pending.",
+    "Proposed internal read-only trace persistence and perturbation require separate implementation/review."
+  ],
+  "dynamic_validation_complete": false,
+  "mission_ready": false,
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}

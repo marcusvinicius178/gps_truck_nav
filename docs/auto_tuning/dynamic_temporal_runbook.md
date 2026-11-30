@@ -1,5 +1,9 @@
 # Runbook — evidências da terceira tentativa e próxima qualificação
 
+> Runbook histórico da entrega `d57844f`. O ZIP solicitado abaixo já foi
+> recebido e analisado. Para o estado atual, usar
+> [Requalificação de clock e referências](clock_reference_requalification.md).
+
 Este documento acompanha [a investigação](dynamic_temporal_investigation.md).
 A entrega atual não corrige o runtime: a prioridade é discriminar a causa
 sem alterar a regra fail-safe de 100 ms. Não executar uma quarta tentativa.
