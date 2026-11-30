@@ -1,5 +1,10 @@
 # Cadência de clock e referências — evidência completa da terceira tentativa
 
+> Relatório da entrega `094b6b4`, preservado como histórico. A instrumentação
+> proposta aqui foi implementada posteriormente em
+> [Instrumentação temporal read-only](temporal_trace_implementation.md), sem
+> alteração da correção das referências nem execução operacional.
+
 Base verificada antes das alterações:
 `d57844febbcc0456e257f44a1e347a00e4722e2f`, PR #2 aberta, DRAFT, sem merge.
 O checkout estava limpo. Este relatório complementa a

@@ -193,6 +193,11 @@ def run(args):
     gui_mode = getattr(args, 'gui_mode', 'xvfb')
     if gui_mode not in ('xvfb', 'desktop') or args.operation not in ('prepare', 'execute'):
         raise phase.PhaseError('Explicit commissioning operation and reviewed GUI mode required')
+    temporal_trace_enabled = getattr(args, 'temporal_trace', False)
+    if type(temporal_trace_enabled) is not bool:
+        raise phase.PhaseError('Temporal trace selection must be an explicit boolean')
+    if temporal_trace_enabled and args.operation != 'prepare':
+        raise phase.PhaseError('Temporal trace is restricted to read-only preparation')
     repo, output = args.repo.resolve(), args.output_dir.absolute()
     if (output.exists() or output.is_symlink() or output.resolve().is_relative_to(repo)
             or any(c in str(output) for c in (',', '\r', '\n'))):
@@ -205,6 +210,8 @@ def run(args):
              'duration_wall_s': args.duration, 'mission_ready': False,
              'gui_mode': gui_mode,
              'gate0': 'NOT_YET_VERIFIED', 'gate1': 'NOT_YET_VERIFIED'}
+    if temporal_trace_enabled:
+        state['temporal_trace_enabled'] = True
     server = thread = None
     desktop = None
     display_cleanup = None
@@ -233,6 +240,11 @@ def run(args):
         safety.atomic_private(output / 'protocol.json', protocol_record())
         state.update(source=source, image_id=image, model_sha256=safety.digest(repo / MODEL),
                      protocol_sha256=safety.digest(output / 'protocol.json'))
+        if temporal_trace_enabled and (
+                not isinstance(source.get('commit'), str)
+                or re.fullmatch(r'[0-9a-f]{40}', source['commit']) is None
+                or not isinstance(image, str) or re.fullmatch(r'sha256:[0-9a-f]{64}', image) is None):
+            raise phase.PhaseError('Temporal trace requires exact source and image identities')
         if args.operation == 'execute':
             prepared = json.loads((args.prepare_dir / 'manifest.json').read_text())
             report = json.loads((args.prepare_dir / 'commissioning_report.json').read_text())
@@ -525,6 +537,8 @@ def main(argv=None):
         p.add_argument('--gui-mode', choices=('xvfb', 'desktop'), default='xvfb')
         if name == 'prepare':
             p.add_argument('--fault-drill', choices=('none', 'adapter', 'session'), default='none')
+            p.add_argument('--temporal-trace', action='store_true', default=False,
+                           help='Enable bounded adapter temporal diagnostics in read-only preparation only')
         else:
             for option in ('prepare-dir', 'watchdog-proof-dir', 'authorization'):
                 p.add_argument('--' + option, type=Path, required=True)

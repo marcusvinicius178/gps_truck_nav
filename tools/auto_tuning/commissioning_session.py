@@ -84,7 +84,32 @@ def require_read_only_completion(record):
         raise RuntimeError('PREPARATION_ENDED_WITHOUT_COHERENT_OBSERVATIONS')
 
 
+def temporal_trace_parameters(manifest):
+    """Reject trace activation outside prepare before any session launch.
+
+    An absent/false selection adds no adapter parameter, preserving the default
+    command. Only the explicit diagnostic path requires additional provenance.
+    """
+    enabled = manifest.get('temporal_trace_enabled', False)
+    if type(enabled) is not bool:
+        raise ValueError('Temporal trace selection must be an explicit boolean')
+    if not enabled:
+        return {}
+    if manifest.get('mode') != 'prepare':
+        raise ValueError('Temporal trace is restricted to read-only preparation')
+    source = manifest.get('source')
+    commit = source.get('commit') if isinstance(source, dict) else None
+    image, run_id = manifest.get('image_id'), manifest.get('run_id')
+    if (not isinstance(commit, str) or re.fullmatch(r'[0-9a-f]{40}', commit) is None
+            or not isinstance(image, str) or re.fullmatch(r'sha256:[0-9a-f]{64}', image) is None
+            or not isinstance(run_id, str) or re.fullmatch(r'[0-9a-f]{32}', run_id) is None):
+        raise ValueError('Temporal trace requires exact source, image and run identities')
+    return {'temporal_trace_enabled': True,
+            'temporal_trace_source_commit': commit, 'temporal_trace_image_id': image}
+
+
 def adapter_arguments(manifest, model, *, evidence=EVIDENCE):
+    trace_parameters = temporal_trace_parameters(manifest)
     audit = audit_model(model)
     if audit['source']['sha256'] != manifest['model_sha256']:
         raise ValueError('Prepared candidate model identity changed')
@@ -103,10 +128,11 @@ def adapter_arguments(manifest, model, *, evidence=EVIDENCE):
         'right_lower_rad': limits['right']['lower_rad'], 'right_upper_rad': limits['right']['upper_rad'],
         'base_to_rear_x_m': -3.502,
     }
+    parameters.update(trace_parameters)
     command = ['/opt/auto_tuning/bin/commissioning_adapter', '--ros-args']
     for key, value in parameters.items():
         # ROS parses string identifiers as YAML; quote even all-numeric hashes.
-        rendered = json.dumps(value) if isinstance(value, str) else str(value)
+        rendered = json.dumps(value) if isinstance(value, (str, bool)) else str(value)
         command.extend(('-p', key + ':=' + rendered))
     return command, parameters
 
@@ -204,6 +230,7 @@ def main():
     manifest = json.loads(args.manifest.read_text())
     if manifest.get('mode') not in ('prepare', 'execute') or manifest.get('navigation_profile') != 'candidate20kmh':
         raise ValueError('Explicit commissioning candidate/mode required')
+    temporal_trace_parameters(manifest)
     authorization = None
     if manifest['mode'] == 'execute':
         authorization = safety.verify_authorization(json.loads((EVIDENCE / 'authorization.json').read_text()), manifest)

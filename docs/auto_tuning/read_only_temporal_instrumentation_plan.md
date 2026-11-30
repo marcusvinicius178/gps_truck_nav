@@ -1,13 +1,18 @@
-# Plano de instrumentação temporal read-only — ainda não implementado
+# Especificação de instrumentação temporal read-only
+
+> Contrato original publicado em `094b6b4`. A implementação posterior, sua
+> validação offline e os limites restantes estão em
+> [Instrumentação temporal: implementação](temporal_trace_implementation.md).
+> A ativação operacional continua pendente; este contrato não autoriza ROS/Gazebo.
 
 ## Estado e separação das mudanças
 
-Este documento especifica uma instrumentação futura. **Nenhum ponto de captura,
-buffer, writer, opção de ativação ou trace interno do adaptador foi implementado
-por este plano.** A análise disponível nesta entrega é offline: lê arquivos já
-arquivados da terceira tentativa e distingue observações, cálculos e lacunas.
-Ela não substitui rastreamento ao vivo nem reconstrói callbacks que não foram
-registrados.
+Na entrega original, este documento especificava uma instrumentação futura.
+Nenhum ponto de captura, buffer, writer, opção de ativação ou trace interno do
+adaptador havia sido implementado naquela entrega. A análise então disponível
+era offline, limitada aos arquivos arquivados da terceira tentativa. O restante
+deste documento preserva os requisitos originais; o relatório de implementação
+acima registra o que foi entregue posteriormente e os limites de validação.
 
 A única mudança operacional selecionada nesta entrega é independente: a fonte
 publica a referência `TwistStamped` uma vez por avanço do stamp genuíno de
@@ -238,7 +243,7 @@ nenhuma coleta nominal isolada demonstra determinismo de pior caso.
    selecionar a próxima mudança. Uma quarta tentativa continua dependendo de
    revisão e autorização operacional nova, fora deste plano.
 
-## Decisão desta entrega
+## Decisão da entrega original `094b6b4` — histórico
 
 Publicar a auditoria offline e este contrato de instrumentação, com ativação
 adiada. Publicar separadamente a correção comprovável da referência temporal.

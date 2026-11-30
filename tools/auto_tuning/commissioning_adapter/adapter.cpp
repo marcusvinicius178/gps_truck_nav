@@ -28,9 +28,12 @@
 #include "self_test.hpp"
 #include "lease_snapshot.hpp"
 #include "graph_diagnostics.hpp"
+#include "temporal_trace_guard.hpp"
+#include "rmw/rmw.h"
 
 namespace
 {
+namespace temporal = commissioning::trace;
 bool is_finite(double x) {return commissioning::finite(x);}
 using Twist = geometry_msgs::msg::Twist;
 constexpr const char * output_topic = commissioning::graph::output_topic;
@@ -39,6 +42,48 @@ constexpr const char * input_topic = commissioning::graph::input_topic;
 double monotonic()
 {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Diagnostic metadata is copied only when tracing is explicitly enabled.
+// RMW timestamps have an unverified clock domain: never subtract them from
+// CLOCK_MONOTONIC or substitute them for the guard's existing observation time.
+temporal::MessageMetadata message_metadata(const rclcpp::MessageInfo & info,
+  const builtin_interfaces::msg::Time * original = nullptr) noexcept
+{
+  temporal::MessageMetadata result{};
+  if (original) {
+    result.stamp_present = true;
+    result.stamp_sec = original->sec; result.stamp_nanosec = original->nanosec;
+    result.stamp_valid = original->sec >= 0 && original->nanosec < 1000000000;
+  }
+  const auto & raw = info.get_rmw_message_info();
+  result.rmw_source_ns = raw.source_timestamp;
+  result.rmw_received_ns = raw.received_timestamp;
+  result.publication_sequence = raw.publication_sequence_number;
+  result.reception_sequence = raw.reception_sequence_number;
+  // These fields exist in Iron's rmw_message_info_t. Per-value presence is
+  // recorded separately: zero timestamps and UNSUPPORTED sequences stay unknown.
+  result.metadata_support = temporal::METADATA_SOURCE | temporal::METADATA_RECEIVED |
+    temporal::METADATA_PUBSEQ | temporal::METADATA_RECSEQ | temporal::METADATA_GID;
+  static_assert(RMW_GID_STORAGE_SIZE <= 24, "Trace must preserve the entire RMW GID");
+  result.publisher_gid_size = RMW_GID_STORAGE_SIZE;
+  std::copy(std::begin(raw.publisher_gid.data), std::end(raw.publisher_gid.data), result.publisher_gid.begin());
+  result.from_intra_process = raw.from_intra_process;
+  result.intra_process_available = true;
+  return result;
+}
+
+std::string boot_identity()
+{
+  const int fd = ::open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) {return {};}
+  char buffer[64]{};
+  const auto size = ::read(fd, buffer, sizeof(buffer));
+  ::close(fd);
+  if (size <= 0 || size >= static_cast<ssize_t>(sizeof(buffer))) {return {};}
+  std::string value(buffer, static_cast<std::size_t>(size));
+  if (!value.empty() && value.back() == '\n') {value.pop_back();}
+  return value.size() == 36 ? value : std::string{};
 }
 
 std::string quote(const std::string & input)
@@ -140,7 +185,8 @@ void write_all(int fd, const std::string & content)
 class Evidence
 {
 public:
-  explicit Evidence(const std::string & directory)
+  explicit Evidence(const std::string & directory, temporal::Context & tracing)
+  : tracing_(tracing)
   {
     directory_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     struct stat status{};
@@ -155,11 +201,13 @@ public:
   Evidence & operator=(const Evidence &) = delete;
   void event(const std::string & json)
   {
+    auto trace_scope = tracing_.span(temporal::Origin::EVIDENCE);
     if (++events_count_ > 100000) {throw std::runtime_error("Evidence event limit reached");}
     write_all(events_, json + "\n");
   }
   void heartbeat(const std::string & json)
   {
+    auto trace_scope = tracing_.span(temporal::Origin::EVIDENCE);
     const int fd = create("adapter_heartbeat.tmp");
     try {write_all(fd, json + "\n");}
     catch (...) {::close(fd); throw;}
@@ -168,6 +216,7 @@ public:
     }
   }
 private:
+  temporal::Context & tracing_;
   int directory_ = -1, events_ = -1;
   uid_t uid_{}; gid_t gid_{};
   unsigned events_count_ = 0;
@@ -220,14 +269,21 @@ int main(int argc, char ** argv)
   rclcpp::init(argc, argv);
   rclcpp::Node::SharedPtr node;
   rclcpp::Publisher<Twist>::SharedPtr publisher;
-  std::unique_ptr<Evidence> evidence;
   std::unique_ptr<commissioning::Guard> guard;
+  std::unique_ptr<temporal::Trace> temporal_trace;
+  temporal::Context trace_context;
+  std::unique_ptr<Evidence> evidence;
   std::string run_id, model_sha, lease_path;
   bool execute = false;
   unsigned long heartbeat_sequence = 0;
+  auto observed_lease = [&]() {
+      auto trace_scope = trace_context.span(temporal::Origin::LEASE);
+      return read_lease(lease_path);
+    };
   auto heartbeat = [&]() {
       if (!evidence || !guard) {return;}
-      const auto snapshot = commissioning::lease_snapshot([&]() {return read_lease(lease_path);}, monotonic);
+      auto trace_scope = trace_context.span(temporal::Origin::HEARTBEAT);
+      const auto snapshot = commissioning::lease_snapshot(observed_lease, monotonic);
       const double now = snapshot.now;
       ++heartbeat_sequence;
       evidence->heartbeat("{\"schema_version\":1,\"run_id\":" + quote(run_id) +
@@ -256,6 +312,8 @@ int main(int argc, char ** argv)
     const auto mode = node->declare_parameter<std::string>("mode", "prepare");
     if (mode != "prepare" && mode != "execute") {throw std::runtime_error("Invalid mode");}
     execute = mode == "execute";
+    const bool trace_enabled = node->declare_parameter<bool>("temporal_trace_enabled", false);
+    if (trace_enabled && execute) {throw std::runtime_error("Temporal trace is restricted to read-only prepare");}
     const auto directory = node->declare_parameter<std::string>("evidence_dir", "");
     lease_path = node->declare_parameter<std::string>("supervisor_lease", "");
     run_id = node->declare_parameter<std::string>("run_id", "");
@@ -276,7 +334,23 @@ int main(int argc, char ** argv)
     const double rear_x_offset = required("base_to_rear_x_m");
     if (!is_finite(rear_x_offset) || rear_x_offset >= 0) {throw std::runtime_error("Explicit rear-axle frame offset required");}
     guard = std::make_unique<commissioning::Guard>(geometry, execute, monotonic(), duration);
-    evidence = std::make_unique<Evidence>(directory);
+    if (trace_enabled) {
+      temporal::Config config;
+      config.directory = directory; config.run_id = run_id;
+      config.source_commit = node->declare_parameter<std::string>("temporal_trace_source_commit", "");
+      config.image_id = node->declare_parameter<std::string>("temporal_trace_image_id", "");
+      if (!identifier(config.source_commit, 40) || config.image_id.rfind("sha256:", 0) != 0 ||
+        !identifier(config.image_id.substr(7), 64)) {throw std::runtime_error("Trace requires source and image identities");}
+      config.host_boot_id = boot_identity();
+      const auto implementation = rmw_get_implementation_identifier();
+      config.rmw_implementation = implementation ? implementation : "";
+      config.process_id = static_cast<std::uint64_t>(::getpid());
+      config.started_monotonic_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+      temporal_trace = std::make_unique<temporal::Trace>(config);
+      trace_context.bind(temporal_trace.get(), guard.get());
+    }
+    evidence = std::make_unique<Evidence>(directory, trace_context);
     evidence->event("{\"event\":\"CONFIGURATION\",\"mode\":" + quote(mode) + ",\"run_id\":" + quote(run_id) +
       ",\"authorization_id\":" + quote(authorization) + ",\"model_sha256\":" + quote(model_sha) +
       ",\"input_topic\":" + quote(input_topic) + ",\"output_topic\":" + quote(output_topic) +
@@ -306,12 +380,17 @@ int main(int argc, char ** argv)
       };
     auto input = node->create_subscription<Twist>(input_topic, rclcpp::QoS(1).reliable().durability_volatile(),
       [&](Twist::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto callback_trace = trace_context.callback_lazy(temporal::Topic::INPUT,
+          [&]() {return message_metadata(info);});
         const auto & raw = info.get_rmw_message_info().publisher_gid;
         const auto gid = gid_hex(std::begin(raw.data), std::end(raw.data));
         const auto values = components(*message);
-        const auto snapshot = commissioning::lease_snapshot([&]() {return read_lease(lease_path);}, monotonic);
+        const auto snapshot = commissioning::lease_snapshot(observed_lease, monotonic);
         const auto now = snapshot.now;
+        auto command_trace = trace_context.guard_call(temporal::Origin::COMMAND);
+        command_trace.time(now);
         const bool accepted = guard->command(values, gid, now, snapshot.lease);
+        command_trace.end();
         if (accepted && publisher) {output();}
         evidence->event("{\"event\":\"COMMAND\",\"monotonic_s\":" + number(now) +
           ",\"run_id\":" + quote(run_id) + "," + temporal_snapshot(*guard) +
@@ -331,11 +410,16 @@ int main(int argc, char ** argv)
     if (std::string(input->get_topic_name()) != input_topic) {throw std::runtime_error("Input remapping forbidden");}
     const auto sensor_qos = rclcpp::SensorDataQoS().keep_last(10);
     auto clock = node->create_subscription<rosgraph_msgs::msg::Clock>("/clock", sensor_qos,
-      [&](rosgraph_msgs::msg::Clock::ConstSharedPtr message) {
-        guard->observe_clock(stamp(message->clock), monotonic());
+      [&](rosgraph_msgs::msg::Clock::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto callback_trace = trace_context.callback_lazy(temporal::Topic::CLOCK,
+          [&]() {return message_metadata(info, &message->clock);});
+        auto guard_trace = trace_context.guard_call(temporal::Origin::OBSERVE_CLOCK);
+        guard->observe_clock(stamp(message->clock), guard_trace.time(monotonic()));
       });
     auto odom = node->create_subscription<nav_msgs::msg::Odometry>("/odom", sensor_qos,
-      [&](nav_msgs::msg::Odometry::ConstSharedPtr message) {
+      [&](nav_msgs::msg::Odometry::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto callback_trace = trace_context.callback_lazy(temporal::Topic::ODOM,
+          [&]() {return message_metadata(info, &message->header.stamp);});
         const auto & p = message->pose.pose.position;
         const auto & q = message->pose.pose.orientation;
         const double norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
@@ -343,37 +427,56 @@ int main(int argc, char ** argv)
           !is_finite(norm) || std::abs(norm - 1) > 0.01 || !is_finite(p.z) ||
           !is_finite(message->twist.twist.linear.y) || !is_finite(message->twist.twist.linear.z) ||
           !is_finite(message->twist.twist.angular.x) || !is_finite(message->twist.twist.angular.y)) {
+          auto guard_trace = trace_context.guard_call(temporal::Origin::FAULT_INVALID_ODOM);
           guard->fault("ODOMETRY_FRAME_OR_POSE_INVALID"); return;
         }
         const double yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
         if (std::hypot(message->twist.twist.linear.x, message->twist.twist.linear.y) >
-          guard->limits.observed_speed) {guard->fault("OBSERVED_PLANAR_SPEED_ENVELOPE_EXCEEDED"); return;}
-        guard->observe_odom(stamp(message->header.stamp), monotonic(), message->twist.twist.linear.x,
+          guard->limits.observed_speed) {
+          auto guard_trace = trace_context.guard_call(temporal::Origin::FAULT_INVALID_ODOM);
+          guard->fault("OBSERVED_PLANAR_SPEED_ENVELOPE_EXCEEDED"); return;
+        }
+        auto guard_trace = trace_context.guard_call(temporal::Origin::OBSERVE_ODOM);
+        guard->observe_odom(stamp(message->header.stamp), guard_trace.time(monotonic()), message->twist.twist.linear.x,
           message->twist.twist.angular.z, p.x + rear_x_offset * std::cos(yaw), p.y + rear_x_offset * std::sin(yaw),
           message->twist.twist.linear.y + message->twist.twist.angular.z * rear_x_offset);
       });
     auto joints = node->create_subscription<sensor_msgs::msg::JointState>("/joint_states", sensor_qos,
-      [&](sensor_msgs::msg::JointState::ConstSharedPtr message) {
-        if (message->name.size() != message->position.size()) {guard->fault("JOINT_STATE_SHAPE_INVALID"); return;}
+      [&](sensor_msgs::msg::JointState::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto callback_trace = trace_context.callback_lazy(temporal::Topic::JOINTS,
+          [&]() {return message_metadata(info, &message->header.stamp);});
+        if (message->name.size() != message->position.size()) {
+          auto guard_trace = trace_context.guard_call(temporal::Origin::FAULT_JOINTS);
+          guard->fault("JOINT_STATE_SHAPE_INVALID"); return;
+        }
         std::map<std::string, double> positions;
         for (size_t i = 0; i < message->name.size(); ++i) {
           if (!is_finite(message->position[i]) || !positions.emplace(message->name[i], message->position[i]).second) {
+            auto guard_trace = trace_context.guard_call(temporal::Origin::FAULT_JOINTS);
             guard->fault("JOINT_STATE_VALUE_OR_DUPLICATE_INVALID"); return;
           }
         }
         for (const char * name : {"front_left_steer_joint", "front_right_steer_joint", "first_wheel_left_joint",
             "first_wheel_right_joint", "fourth_wheel_left_joint", "fourth_wheel_right_joint"}) {
-          if (!positions.count(name)) {guard->fault("REQUIRED_JOINT_MISSING"); return;}
+          if (!positions.count(name)) {
+            auto guard_trace = trace_context.guard_call(temporal::Origin::FAULT_JOINTS);
+            guard->fault("REQUIRED_JOINT_MISSING"); return;
+          }
         }
-        guard->observe_joints(stamp(message->header.stamp), monotonic(),
+        auto guard_trace = trace_context.guard_call(temporal::Origin::OBSERVE_JOINTS);
+        guard->observe_joints(stamp(message->header.stamp), guard_trace.time(monotonic()),
           positions.at("front_left_steer_joint"), positions.at("front_right_steer_joint"));
       });
     std::vector<rclcpp::Subscription<Twist>::SharedPtr> quarantined;
+    unsigned quarantine_index = 0;
     for (const char * topic : {"/actuation/nav2_twist", "/actuation/behavior_quarantine", "/cmd_vel", "/cmd_vel_nav"}) {
+      const auto trace_topic = static_cast<temporal::Topic>(static_cast<unsigned>(temporal::Topic::QNAV2) + quarantine_index++);
       quarantined.push_back(node->create_subscription<Twist>(topic, sensor_qos,
-        [&, topic](Twist::ConstSharedPtr message) {
+        [&, topic, trace_topic](Twist::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+          auto callback_trace = trace_context.callback_lazy(trace_topic, [&]() {return message_metadata(info);});
           const auto values = components(*message);
           if (std::any_of(values.begin(), values.end(), [](double x) {return !is_finite(x) || x != 0;})) {
+            auto guard_trace = trace_context.guard_call(temporal::Origin::QUARANTINE);
             guard->fault(std::string("UNEXPECTED_NAVIGATION_COMMAND:") + topic);
           }
         }));
@@ -383,12 +486,25 @@ int main(int argc, char ** argv)
     unsigned long prior_sync_episodes = 0, prior_sync_recoveries = 0;
     heartbeat();
     while (rclcpp::ok() && guard->state != "FAULT") {
-      rclcpp::spin_some(node);
+      trace_context.begin_cycle();
+      {
+        auto spin_trace = trace_context.span(temporal::Origin::SPIN);
+        rclcpp::spin_some(node);
+      }
       const double now = monotonic();
       if (now >= next_graph) {
-        const auto inputs = node->get_publishers_info_by_topic(input_topic);
-        const auto outputs = node->get_publishers_info_by_topic(output_topic);
-        const auto subscribers = node->get_subscriptions_info_by_topic(output_topic);
+        const auto inputs = [&]() {
+            auto query_trace = trace_context.span(temporal::Origin::GRAPH_QUERY_INPUT);
+            return node->get_publishers_info_by_topic(input_topic);
+          }();
+        const auto outputs = [&]() {
+            auto query_trace = trace_context.span(temporal::Origin::GRAPH_QUERY_OUTPUT);
+            return node->get_publishers_info_by_topic(output_topic);
+          }();
+        const auto subscribers = [&]() {
+            auto query_trace = trace_context.span(temporal::Origin::GRAPH_QUERY_SUBSCRIBER);
+            return node->get_subscriptions_info_by_topic(output_topic);
+          }();
         // Classify and record the same three graph-query results. No diagnostic
         // re-query, retry or normalization may change the authority decision.
         const commissioning::graph::Snapshot graph{
@@ -398,18 +514,24 @@ int main(int argc, char ** argv)
           const auto raw = publisher->get_gid();
           own_gid = gid_hex(std::begin(raw.data), std::end(raw.data));
         }
+        auto assessment_trace = trace_context.span(temporal::Origin::GRAPH_ASSESS);
         const auto assessment = commissioning::graph::assess_graph(execute, graph, own_gid);
         const auto diagnostic = commissioning::graph::details_json(execute, graph, assessment, own_gid);
+        assessment_trace.end();
         if (diagnostic != prior_endpoint_diagnostic || assessment.terminal) {
           evidence->event(commissioning::graph::diagnostic_json(
             run_id, monotonic(), execute, graph, assessment, own_gid));
           prior_endpoint_diagnostic = diagnostic;
         }
         if (assessment.terminal) {
+          auto guard_trace = trace_context.guard_call(temporal::Origin::GRAPH_FAULT);
           guard->fault("UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS");
         }
+        auto graph_trace = trace_context.guard_call(temporal::Origin::GRAPH_OBSERVE);
+        graph_trace.time(now);
         guard->observe_graph(now, assessment.valid, assessment.source, assessment.actuator,
           assessment.destination, "COMMAND_GRAPH_COUNT_OR_IDENTITY", assessment.source_pending);
+        graph_trace.end();
         const auto graph_record = "{\"event\":\"GRAPH\",\"valid\":" + std::string(assessment.valid ? "true" : "false") +
           ",\"input_publishers\":" + std::to_string(inputs.size()) + ",\"output_publishers\":" + std::to_string(outputs.size()) +
           ",\"output_subscribers\":" + std::to_string(subscribers.size()) + ",\"input_gid\":" + quote(assessment.source) +
@@ -417,8 +539,11 @@ int main(int argc, char ** argv)
         if (graph_record != prior_graph) {evidence->event(graph_record); prior_graph = graph_record;}
         next_graph = now + 0.1;
       }
-      const auto snapshot = commissioning::lease_snapshot([&]() {return read_lease(lease_path);}, monotonic);
+      const auto snapshot = commissioning::lease_snapshot(observed_lease, monotonic);
+      auto poll_trace = trace_context.guard_call(temporal::Origin::POLL);
+      poll_trace.time(snapshot.now);
       guard->poll(snapshot.now, snapshot.lease);
+      poll_trace.end();
       if (guard->clock_sync_episodes != prior_sync_episodes ||
         guard->clock_sync_recoveries != prior_sync_recoveries || guard->state == "FAULT") {
         evidence->event("{\"event\":\"CLOCK_SYNC\",\"monotonic_s\":" + number(snapshot.now) +
@@ -435,16 +560,24 @@ int main(int argc, char ** argv)
       if (now >= next_heartbeat || guard->state == "FAULT") {heartbeat(); next_heartbeat = now + 0.05;}
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    if (guard->state != "FAULT") {guard->fault("ROS_CONTEXT_STOPPED");}
+    if (guard->state != "FAULT") {
+      auto guard_trace = trace_context.guard_call(temporal::Origin::CONTEXT_STOP);
+      guard->fault("ROS_CONTEXT_STOPPED");
+    }
     // Best-effort zero cannot be relied on after process death; supervisor kill is mandatory.
     if (publisher && rclcpp::ok()) {publisher->publish(Twist{});}
     heartbeat();
+    if (temporal_trace) {temporal_trace->request_stop();}
     if (rclcpp::ok()) {rclcpp::shutdown();}
     return 4;
   } catch (const std::exception & error) {
     std::cerr << "Commissioning adapter failed: " << error.what() << '\n';
-    if (guard) {guard->fault(std::string("ADAPTER_EXCEPTION:") + error.what());}
+    if (guard) {
+      auto guard_trace = trace_context.guard_call(temporal::Origin::EXCEPTION);
+      guard->fault(std::string("ADAPTER_EXCEPTION:") + error.what());
+    }
     try {if (publisher && rclcpp::ok()) {publisher->publish(Twist{});} heartbeat();} catch (...) {}
+    if (temporal_trace) {temporal_trace->request_stop();}
     if (rclcpp::ok()) {rclcpp::shutdown();}
     return 3;
   }
