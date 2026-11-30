@@ -223,6 +223,52 @@ class SourceTimeline:
         return command
 
 
+class StampedReferenceCadence:
+    """One reference per advancing wire stamp; periodic Twist is independent.
+
+    A duplicate stamp with the same command needs no second reference. A
+    conflicting command at that stamp is ambiguous and fails before the next
+    Twist is published. prepare() never reserves a stamp: publication failure
+    must abort the caller, and commit() follows successful reference submission
+    only. Successful submission is not proof of DDS delivery or time matching.
+    """
+
+    def __init__(self):
+        self.last_stamp_ns = self.last_command = None
+        self.count = 0
+
+    def prepare(self, sim, speed, yaw):
+        if not finite(speed) or not finite(yaw):
+            raise SourceError('Reference command must be finite')
+        if sim is None:
+            if speed != 0 or yaw != 0:
+                raise SourceError('Nonzero reference requires an observed simulation clock')
+            return None
+        if not finite(sim) or sim < 0 or not finite(sim * 1e9):
+            raise SourceError('Reference requires a finite nonnegative simulation stamp')
+        # Preserve the existing conversion. Compare the actual serialized stamp,
+        # never manufacture a nanosecond increment to make a duplicate advance.
+        stamp_ns = round(sim * 1e9)
+        if stamp_ns >= 2_147_483_648 * 1_000_000_000:
+            raise SourceError('Reference stamp exceeds the ROS Time representation')
+        if self.last_stamp_ns is not None:
+            if stamp_ns < self.last_stamp_ns:
+                raise SourceError('Reference simulation stamp regressed')
+            if stamp_ns == self.last_stamp_ns:
+                if (speed, yaw) != self.last_command:
+                    raise SourceError('Conflicting reference command at an unchanged simulation stamp')
+                return None
+        return stamp_ns
+
+    def commit(self, stamp_ns, speed, yaw):
+        if (type(stamp_ns) is not int or stamp_ns < 0
+                or self.last_stamp_ns is not None and stamp_ns <= self.last_stamp_ns
+                or not finite(speed) or not finite(yaw)):
+            raise SourceError('Invalid reference publication commit')
+        self.last_stamp_ns, self.last_command = stamp_ns, (speed, yaw)
+        self.count += 1
+
+
 def execute(args):
     evidence = approval_record(args.approval_file, args.run_id, args.trial)
     lease_fresh(args.lease_file)
@@ -237,6 +283,7 @@ def execute(args):
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     timeline = SourceTimeline(args.trial, time.monotonic())
+    references = StampedReferenceCadence()
     count = sequence = 0
     error = None
     node = rclpy = publisher = None
@@ -278,16 +325,17 @@ def execute(args):
                     armed = adapter_state(heartbeat_path, args.run_id) == 'ARMED'
                 now = time.monotonic()  # Timeline sees time after every control-file read.
                 speed, yaw = timeline.tick(now, armed)
+                reference_stamp_ns = references.prepare(timeline.sim, speed, yaw)
                 command = Twist()
                 command.linear.x, command.angular.z = speed, yaw
                 publisher.publish(command)
-                if timeline.sim is not None:
+                if reference_stamp_ns is not None:
                     stamped = TwistStamped()
-                    ns = round(timeline.sim * 1e9)
-                    stamped.header.stamp.sec, stamped.header.stamp.nanosec = divmod(ns, 1_000_000_000)
+                    stamped.header.stamp.sec, stamped.header.stamp.nanosec = divmod(reference_stamp_ns, 1_000_000_000)
                     stamped.header.frame_id = 'rear_axle_nav'
                     stamped.twist = command
                     reference.publish(stamped)
+                    references.commit(reference_stamp_ns, speed, yaw)
                 count += 1
                 sequence += 1
                 record = {'schema_version': 1, 'run_id': args.run_id, 'seq': sequence,
@@ -295,6 +343,8 @@ def execute(args):
                           'run_start_sim_seconds': timeline.run_start_sim, 'state': timeline.phase,
                           'requested_speed_mps': speed, 'requested_yaw_rate_rps': yaw,
                           'command_count': count, 'motion_requested': timeline.motion_requested, 'fault': None,
+                          'reference_published': reference_stamp_ns is not None,
+                          'reference_count': references.count,
                           'physical_stop_verified': False, 'mission_ready': False}
                 stream.write(json.dumps(record, allow_nan=False) + '\n')
                 stream.flush()
@@ -317,13 +367,15 @@ def execute(args):
                        'status': 'SOURCE_FAULT' if error else 'SOURCE_STOPPED_BY_SUPERVISOR',
                        'last_phase': timeline.phase, 'protocol': timeline.plan,
                        'approval': evidence, 'command_count': count, 'error': error,
+                       'reference_count': references.count,
                        'physical_stop_verified': False, 'dynamic_validation_complete': False,
                        'mission_ready': False, 'gate0': 'NOT_YET_VERIFIED', 'gate1': 'NOT_YET_VERIFIED'}
             if error:
                 atomic_json(output / 'source_heartbeat.json', {
                     'schema_version': 1, 'run_id': args.run_id, 'seq': sequence + 1,
                     'state': 'FAULT', 'monotonic_s': time.monotonic(), 'fault': error,
-                    'command_count': count, 'physical_stop_verified': False}, owner)
+                    'command_count': count, 'reference_count': references.count,
+                    'physical_stop_verified': False}, owner)
             with private_evidence_file(output / 'source_summary.json', owner) as summary_stream:
                 json.dump(summary, summary_stream, indent=2, allow_nan=False)
                 summary_stream.write('\n')
