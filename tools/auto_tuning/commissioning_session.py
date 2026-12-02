@@ -28,6 +28,9 @@ import desktop_windows
 EVIDENCE = Path('/evidence')
 TOOLS = Path('/opt/auto_tuning/tools')
 CONFIG = Path('/opt/auto_tuning/config')
+# Stop capture before the normal plant SIGKILL. This lead is for the detached
+# diagnostic writer only; the supervisor never waits for it or changes a deadline.
+NORMAL_TRACE_CLOSE_LEAD_S = 2.0
 
 
 def gui_environment(manifest, inherited):
@@ -104,8 +107,16 @@ def temporal_trace_parameters(manifest):
             or not isinstance(image, str) or re.fullmatch(r'sha256:[0-9a-f]{64}', image) is None
             or not isinstance(run_id, str) or re.fullmatch(r'[0-9a-f]{32}', run_id) is None):
         raise ValueError('Temporal trace requires exact source, image and run identities')
-    return {'temporal_trace_enabled': True,
-            'temporal_trace_source_commit': commit, 'temporal_trace_image_id': image}
+    parameters = {'temporal_trace_enabled': True,
+                  'temporal_trace_source_commit': commit, 'temporal_trace_image_id': image}
+    drill = manifest.get('fault_drill', 'none')
+    if drill not in ('none', 'adapter', 'session'):
+        raise ValueError('Unknown temporal trace preparation drill')
+    if drill == 'none':
+        plan = safety.validate_deadline_plan(manifest)
+        parameters['temporal_trace_cutoff_monotonic_s'] = (
+            plan['planned_completion_monotonic_s'] - NORMAL_TRACE_CLOSE_LEAD_S)
+    return parameters
 
 
 def adapter_arguments(manifest, model, *, evidence=EVIDENCE):

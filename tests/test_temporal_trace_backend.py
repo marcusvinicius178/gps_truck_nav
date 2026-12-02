@@ -74,7 +74,8 @@ int main(int argc,char ** argv) {
   if(mode=="cap") {c.max_bytes=stream_offset+3*record_bytes;}
   if(mode=="partial") {c.test_fail_after_worker_bytes=record_bytes+100;}
   if(mode=="writer_error") {c.test_fail_after_worker_bytes=0;}
-  if(mode=="kernel_error"||mode=="kernel_signal") {c.test_writer_paused=true;}
+  const bool limit_file_growth = mode=="kernel_error" || mode=="kernel_signal" || mode=="fault_after_growth_error";
+  if(limit_file_growth || mode=="stop_boundary") {c.test_writer_paused=true;}
   if(mode=="partial_fault") {c.test_fail_after_worker_bytes=100;c.test_writer_paused=true;}
   if(mode=="bad_boot") {c.host_boot_id="invalid";}
   if(mode=="bad_cap") {c.max_bytes=256ULL*1024*1024+1;}
@@ -92,9 +93,38 @@ int main(int argc,char ** argv) {
       return 40;
     }
     Trace trace(c);
-    if(mode=="kernel_error"||mode=="kernel_signal") {
-      ::signal(SIGXFSZ,mode=="kernel_error"?SIG_IGN:SIG_DFL);const struct rlimit bound{stream_offset,stream_offset};
-      if(::setrlimit(RLIMIT_FSIZE,&bound)!=0) {return 47;}trace.test_pause_writer(false);
+    if(mode=="stop_boundary") {
+      trace.capture(record(0));
+      trace.request_stop();
+      auto late=record(1);
+      late.state_after=State::FAULT;
+      if(trace.capture(late)!=0 || trace.first_fault(late)!=0) {return 51;}
+      trace.test_pause_writer(false);
+      return wait_closed(trace)?0:52;
+    }
+    if(limit_file_growth) {
+      ::signal(SIGXFSZ,mode=="kernel_signal"?SIG_DFL:SIG_IGN);
+      const struct rlimit bound{stream_offset,stream_offset};
+      if(::setrlimit(RLIMIT_FSIZE,&bound)!=0) {return 47;}
+      trace.test_pause_writer(false);
+    }
+    if(mode=="fault_after_growth_error") {
+      trace.capture(record(0));
+      for(int i=0;i<2000&&trace.status().writer_error==WriterError::NONE;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      if(trace.status().writer_error!=WriterError::WRITE) {return 48;}
+      auto fault=record(1);
+      fault.state_after=State::FAULT;
+      copy_reason(fault,"AFTER_GROWTH_ERROR",18);
+      trace.first_fault(fault);
+      trace.request_stop();
+      for(int i=0;i<2000&&!trace.status().first_fault_persisted;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      const auto status=trace.status();
+      const bool preserved=status.first_fault_persisted && !status.clean_close && status.writer_error==WriterError::WRITE;
+      return preserved?0:49;
     }
     if(mode=="exclusive") {try {Trace second(c);} catch(const std::exception &) {trace.request_stop();return wait_closed(trace)?0:41;}return 42;}
     if(mode=="blocked"||mode=="noalloc") {
@@ -221,6 +251,13 @@ class TraceBackendTests(unittest.TestCase):
         self.assertEqual(rows[-1]['status'], 8 | 16 | 32)
         self.assertEqual(rows[-1]['last'], 17)
 
+    def test_stop_boundary_rejects_new_events_and_fault_while_writer_has_backlog(self):
+        self.run_case('stop_boundary')
+        _, fault, rows = self.read()
+        self.assertIsNone(fault)
+        self.assertEqual([row['seq'] for row in rows[:-1]], [1])
+        self.assertEqual((rows[-1]['attempted'], rows[-1]['committed'], rows[-1]['dropped']), (1, 1, 0))
+
     def test_full_ring_drops_regular_events_but_reserves_first_fault(self):
         self.run_case('full')
         _, fault, rows = self.read()
@@ -269,6 +306,13 @@ class TraceBackendTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, -signal.SIGXFSZ)
         _, _, rows = self.read()
+        self.assertEqual(rows, [])
+
+    def test_preallocated_first_fault_slot_still_writable_after_stream_growth_error(self):
+        self.run_case('fault_after_growth_error')
+        data, fault, rows = self.read()
+        self.assertEqual(len(data), START)
+        self.assertEqual((fault['kind'], fault['seq'], fault['reason']), (9, 2, b'AFTER_GROWTH_ERROR'))
         self.assertEqual(rows, [])
 
     def test_first_fault_reservation_does_not_claim_survival_of_partial_write(self):

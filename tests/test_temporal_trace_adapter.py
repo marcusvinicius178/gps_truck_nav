@@ -315,6 +315,18 @@ class TypedAdapterTraceTests(unittest.TestCase):
         self.assertFalse(any(call.startswith(('publisher_created:', 'publish:')) for call in calls))
         self.assertEqual(set(files), {'adapter_events.jsonl', 'adapter_heartbeat.json'})
 
+    def test_invalid_cutoff_rejected_before_endpoints_and_trace_creation(self):
+        for enabled, cutoff in ((False, 1.0), (True, -2.0), (True, 1e-20),
+                                (True, float('nan')), (True, float('inf')), (True, 1e100)):
+            with self.subTest(enabled=enabled, cutoff=cutoff):
+                result, calls, files = self.execute_stub({
+                    'temporal_trace_enabled': enabled, 'temporal_trace_cutoff_monotonic_s': cutoff})
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn('cutoff', result.stderr)
+                self.assertFalse(any(call.startswith(('publisher_created:', 'subscription_created:', 'publish:'))
+                                     for call in calls))
+                self.assertEqual(files, {})
+
     def test_trace_prepare_rejects_missing_provenance_before_subscriptions(self):
         result, calls, files = self.execute_stub({'temporal_trace_enabled': True})
         self.assertEqual(result.returncode, 3, result.stderr)

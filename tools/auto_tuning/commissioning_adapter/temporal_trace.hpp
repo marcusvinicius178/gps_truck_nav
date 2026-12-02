@@ -40,7 +40,8 @@ enum class Origin : std::uint32_t {
   COMMAND=5, FAULT_INVALID_ODOM=6, FAULT_JOINTS=7, QUARANTINE=8,
   GRAPH_QUERY_INPUT=9, GRAPH_QUERY_OUTPUT=10, GRAPH_QUERY_SUBSCRIBER=11,
   GRAPH_ASSESS=12, GRAPH_OBSERVE=13, GRAPH_FAULT=14, POLL=15, LEASE=16,
-  HEARTBEAT=17, EVIDENCE=18, SPIN=19, CONTEXT_STOP=20, EXCEPTION=21
+  HEARTBEAT=17, EVIDENCE=18, SPIN=19, CONTEXT_STOP=20, EXCEPTION=21,
+  PLANNED_CAPTURE_END=22
 };
 enum class Phase : std::uint32_t {INSTANT=0, BEGIN=1, END=2, TRANSITION=3};
 enum class State : std::uint32_t {UNKNOWN=0, ARMING=1, ARMED=2, READY_READ_ONLY=3, FAULT=4};
@@ -394,6 +395,7 @@ inline void Trace::writer(std::shared_ptr<Shared> shared) noexcept
     }
   } close_in_writer{s};
   std::uint64_t offset=stream_offset,first=0,last=0;
+  bool fault_slot_attempted=false;
   auto persist=[&](const Record & record,std::uint64_t where) noexcept {
       const auto bytes=detail::encode(record);std::size_t done=0;
       while(done<bytes.size()) {
@@ -420,8 +422,10 @@ inline void Trace::writer(std::shared_ptr<Shared> shared) noexcept
         std::this_thread::sleep_for(std::chrono::nanoseconds(worker_poll_ns));continue;
       }
 #endif
-      if(s.fault_ready.load(std::memory_order_acquire)&&!s.fault_written.load(std::memory_order_relaxed)&&
-        s.error.load(std::memory_order_relaxed)!=static_cast<std::uint32_t>(WriterError::WRITE)) {
+      if(!fault_slot_attempted&&s.fault_ready.load(std::memory_order_acquire)) {
+        // An append may fail even though the fixed slot can still be updated.
+        // Try the reserved record once, without clearing an earlier error.
+        fault_slot_attempted=true;
         if(persist(s.first_fault_record,first_fault_offset)) {
           retained(s.first_fault_record.seq);s.fault_written.store(true,std::memory_order_relaxed);
         }
@@ -448,8 +452,7 @@ inline void Trace::writer(std::shared_ptr<Shared> shared) noexcept
         // head: its final event may have preceded stop but followed the earlier
         // head load. Never commit a footer while an event remains queued.
         if(s.tail.load(std::memory_order_relaxed)!=s.head.load(std::memory_order_acquire)) {continue;}
-        if(s.fault_ready.load(std::memory_order_acquire)&&!s.fault_written.load(std::memory_order_relaxed)&&
-          s.error.load(std::memory_order_relaxed)!=static_cast<std::uint32_t>(WriterError::WRITE)) {continue;}
+        if(!fault_slot_attempted&&s.fault_ready.load(std::memory_order_acquire)) {continue;}
         if(s.error.load(std::memory_order_relaxed)==static_cast<std::uint32_t>(WriterError::WRITE)) {return;}
         Record footer;footer.kind=Kind::FOOTER;footer.origin=Origin::CONTEXT_STOP;
         footer.records_attempted=s.attempted.load(std::memory_order_relaxed);

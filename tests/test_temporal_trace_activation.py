@@ -100,6 +100,7 @@ class TemporalTraceAdapterArgumentsTests(unittest.TestCase):
         self.manifest = {'mode': 'prepare', 'run_id': '1' * 32, 'duration_wall_s': 120.,
                          'model_sha256': host.safety.digest(self.model),
                          'source': {'commit': '2' * 40}, 'image_id': 'sha256:' + '3' * 64}
+        self.manifest['deadline_plan'] = session.safety.make_deadline_plan('1' * 32, 120., 100.)
 
     def test_absent_and_explicit_false_produce_identical_default_arguments(self):
         for mode in ('prepare', 'execute'):
@@ -116,20 +117,36 @@ class TemporalTraceAdapterArgumentsTests(unittest.TestCase):
                 expected.extend(('-p', key + ':=' + (json.dumps(value) if isinstance(value, str) else str(value))))
             self.assertEqual(command, expected)
 
-    def test_optin_only_appends_trace_enable_and_exact_provenance(self):
+    def test_normal_optin_appends_provenance_and_cutoff_before_plant_kill(self):
         original_command, original_parameters = session.adapter_arguments(self.manifest, self.model)
         command, parameters = session.adapter_arguments(
             {**self.manifest, 'temporal_trace_enabled': True}, self.model)
         extra = {'temporal_trace_enabled': True,
                  'temporal_trace_source_commit': '2' * 40,
-                 'temporal_trace_image_id': 'sha256:' + '3' * 64}
+                 'temporal_trace_image_id': 'sha256:' + '3' * 64,
+                 'temporal_trace_cutoff_monotonic_s': 213.0}
         self.assertEqual(parameters, {**original_parameters, **extra})
         self.assertEqual(command[:len(original_command)], original_command)
         self.assertEqual(command[len(original_command):], [
             '-p', 'temporal_trace_enabled:=true',
             '-p', 'temporal_trace_source_commit:="' + '2' * 40 + '"',
-            '-p', 'temporal_trace_image_id:="sha256:' + '3' * 64 + '"'])
+            '-p', 'temporal_trace_image_id:="sha256:' + '3' * 64 + '"',
+            '-p', 'temporal_trace_cutoff_monotonic_s:=213.0'])
         self.assertEqual(parameters['run_id'], self.manifest['run_id'])
+
+    def test_normal_cutoff_requires_validated_session_deadline(self):
+        for change in ({'deadline_plan': None}, {'duration_wall_s': 180.}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'DEADLINE_PLAN'):
+                session.temporal_trace_parameters({**self.manifest, 'temporal_trace_enabled': True, **change})
+
+    def test_trace_drills_remain_active_until_abrupt_containment(self):
+        for drill in ('adapter', 'session'):
+            with self.subTest(drill=drill):
+                command, parameters = session.adapter_arguments(
+                    {**self.manifest, 'temporal_trace_enabled': True, 'fault_drill': drill}, self.model)
+                self.assertIs(parameters['temporal_trace_enabled'], True)
+                self.assertNotIn('temporal_trace_cutoff_monotonic_s', parameters)
+                self.assertFalse(any('temporal_trace_cutoff' in token for token in command))
 
     def test_adapter_arguments_reject_execute_trace_before_model_audit(self):
         manifest = {**self.manifest, 'mode': 'execute', 'temporal_trace_enabled': True}

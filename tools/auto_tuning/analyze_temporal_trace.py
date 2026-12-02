@@ -41,7 +41,8 @@ ORIGINS = {0: 'UNKNOWN', 1: 'CALLBACK', 2: 'OBSERVE_CLOCK', 3: 'OBSERVE_ODOM',
            8: 'QUARANTINE', 9: 'GRAPH_QUERY_INPUT', 10: 'GRAPH_QUERY_OUTPUT',
            11: 'GRAPH_QUERY_SUBSCRIBER', 12: 'GRAPH_ASSESS', 13: 'GRAPH_OBSERVE',
            14: 'GRAPH_FAULT', 15: 'POLL', 16: 'LEASE', 17: 'HEARTBEAT',
-           18: 'EVIDENCE', 19: 'SPIN', 20: 'CONTEXT_STOP', 21: 'EXCEPTION'}
+           18: 'EVIDENCE', 19: 'SPIN', 20: 'CONTEXT_STOP', 21: 'EXCEPTION',
+           22: 'PLANNED_CAPTURE_END'}
 RECORD_FLAGS = {'STAMP_PRESENT': 1, 'STAMP_VALID': 2, 'GID_PRESENT': 4,
                 'RMW_SOURCE_PRESENT': 8, 'RMW_RECEIVED_PRESENT': 16,
                 'PUBSEQ_PRESENT': 32, 'RECSEQ_PRESENT': 64, 'MOTION_COMMITTED': 128,
@@ -257,10 +258,11 @@ def distribution(values):
 def series(values):
     intervals = [right - left for left, right in zip(values, values[1:])]
     span = values[-1] - values[0] if values else 0
+    regressions = sum(x < 0 for x in intervals)
     return {'samples': len(values), 'first_ns': values[0] if values else None,
             'last_ns': values[-1] if values else None,
-            'rate_hz': (len(values) - 1) * 1e9 / span if span > 0 else None,
-            'regressions': sum(x < 0 for x in intervals), 'repeated_intervals': intervals.count(0),
+            'rate_hz': (len(values) - 1) * 1e9 / span if span > 0 and not regressions else None,
+            'regressions': regressions, 'repeated_intervals': intervals.count(0),
             'interval_ns': distribution(intervals)}
 
 
@@ -286,9 +288,9 @@ def analyze(path, expected_run_id=None, emit=None):
         try:
             first_fault = record(reserved)
             if (first_fault['kind'] != 'FIRST_FAULT' or first_fault['seq'] == 0
-                    or first_fault['state_after'] != 'FAULT'
+                    or first_fault['state_before'] == 'FAULT' or first_fault['state_after'] != 'FAULT'
                     or first_fault['call_begin_monotonic_ns'] is None
-                    or first_fault['call_end_monotonic_ns'] is None):
+                    or first_fault['call_end_monotonic_ns'] != first_fault['monotonic_ns']):
                 raise AnalysisError('Reserved slot is not a bounded first-FAULT observation')
             first_fault['observation_scope'] = 'FIRST_WRAPPER_OBSERVATION_AFTER_GUARD_CALL_NOT_EXACT_INTERNAL_LATCH'
             if emit is not None: emit({'storage': 'RESERVED_FIRST_FAULT', **first_fault})
@@ -304,6 +306,9 @@ def analyze(path, expected_run_id=None, emit=None):
     footer = None
     sync_episodes = set()
     unmatched_ends = 0
+    saw_fault_state = False
+    planned_end = None
+    callback_durations = []
     valid_prefix_bytes = min(len(data), STREAM_OFFSET)
     for offset in range(STREAM_OFFSET, len(data), RECORD_BYTES):
         chunk = data[offset:offset + RECORD_BYTES]
@@ -322,24 +327,59 @@ def analyze(path, expected_run_id=None, emit=None):
                 break
             if item['kind'] == 'FIRST_FAULT':
                 raise AnalysisError('First-FAULT record outside its dedicated slot')
+            if planned_end is not None:
+                raise AnalysisError('Normal event after planned capture end')
             if item['seq'] <= last_seq or first_fault is not None and item['seq'] == first_fault['seq']:
                 raise AnalysisError('Duplicate or out-of-order global sequence')
             if normal_count and item['monotonic_ns'] < last_mono:
                 raise AnalysisError('Monotonic event time regressed in normal stream')
+            if first_fault is not None:
+                earlier, later = ((item, first_fault) if item['seq'] < first_fault['seq']
+                                  else (first_fault, item))
+                if earlier['monotonic_ns'] > later['monotonic_ns']:
+                    raise AnalysisError('Reserved first FAULT chronology disagrees with normal stream')
+            if item['origin_name'] == 'PLANNED_CAPTURE_END':
+                if (item['kind'] != 'TERMINAL' or item['phase'] != 'INSTANT'
+                        or item['topic'] is not None or item['reason'] != 'PLANNED_CAPTURE_END'
+                        or item['monotonic_ns'] < info['capture_started_monotonic_ns']
+                        or first_fault is not None and first_fault['seq'] >= item['seq']):
+                    raise AnalysisError('Invalid planned capture end marker')
+                planned_end = item['monotonic_ns']
+            if item['kind'] == 'CALLBACK':
+                if (item['topic'] is None or not item['callback_seq'] or not item['topic_seq']
+                        or item['phase'] not in ('BEGIN', 'END')):
+                    raise AnalysisError('Invalid callback identity or phase')
             if item['kind'] == 'CALLBACK' and item['phase'] == 'BEGIN':
-                if item['callback_seq'] <= last_callback or item['topic'] is None:
-                    raise AnalysisError('Invalid callback sequence or topic')
+                if item['callback_seq'] <= last_callback:
+                    raise AnalysisError('Invalid callback sequence')
                 if item['topic_seq'] <= topic_last.get(item['topic'], 0):
                     raise AnalysisError('Topic callback sequence did not advance')
                 last_callback = item['callback_seq']
                 topic_last[item['topic']] = item['topic_seq']
-                callback_starts[item['callback_seq']] = item['topic']
+                callback_starts[item['callback_seq']] = (item['topic'], item['topic_seq'],
+                                                         item['cycle_seq'], item['monotonic_ns'])
                 topic_receipts[item['topic']].append(item['monotonic_ns'])
                 if item['stamp_valid']:
                     topic_stamps[item['topic']].append(item['stamp_sec'] * 1_000_000_000 + item['stamp_nanosec'])
             if item['kind'] == 'CALLBACK' and item['phase'] == 'END':
-                if callback_starts.pop(item['callback_seq'], None) != item['topic']:
+                start = callback_starts.get(item['callback_seq'])
+                if start is None:
                     unmatched_ends += 1
+                else:
+                    if start != (item['topic'], item['topic_seq'], item['cycle_seq'],
+                                 item['call_begin_monotonic_ns']) or item['call_end_monotonic_ns'] != item['monotonic_ns']:
+                        raise AnalysisError('Callback END disagrees with its retained BEGIN or event time')
+                    callback_durations.append(item['monotonic_ns'] - start[3])
+                    del callback_starts[item['callback_seq']]
+            if 'FAULT' in (item['state_before'], item['state_after']):
+                saw_fault_state = True
+            if (first_fault is not None and item['kind'] == 'GUARD_CALL' and item['phase'] == 'END'
+                    and item['state_before'] != 'FAULT' and item['state_after'] == 'FAULT'
+                    and item['seq'] < first_fault['seq']):
+                # The bridge copies this END into the reserved slot on the next
+                # sequence, changing only the kind, sequence and wire checksum.
+                if item['seq'] + 1 != first_fault['seq'] or chunk[24:760] != reserved[24:760]:
+                    raise AnalysisError('Reserved first FAULT contradicts the observed guard transition')
             last_seq, last_mono = item['seq'], item['monotonic_ns']
             sequences.append(last_seq)
             normal_count += 1
@@ -370,6 +410,8 @@ def analyze(path, expected_run_id=None, emit=None):
         persisted = 'FIRST_FAULT_PERSISTED' in flags
         if persisted != bool(first_fault) or persisted and not captured:
             issue('FOOTER_FIRST_FAULT_PERSISTENCE_MISMATCH', corrupt=True)
+        if saw_fault_state and not captured:
+            issue('FOOTER_OMITS_OBSERVED_FAULT', corrupt=True)
         if footer['records_attempted'] != normal_count + declared_drops + captured:
             issue('FOOTER_ATTEMPT_ACCOUNTING_MISMATCH', corrupt=True)
         expected_first, expected_last = (retained[0], retained[-1]) if retained else (0, 0)
@@ -399,7 +441,9 @@ def analyze(path, expected_run_id=None, emit=None):
             'total_loss_known': footer is not None and clean_close is True and not corrupt,
             'clean_close': clean_close, 'footer': footer, 'first_fault_observed': first_fault,
             'first_fault_absence_proven_in_capture': first_fault is None and status == 'TRACE_COMPLETE',
+            'planned_capture_end_monotonic_ns': planned_end,
             'callback_boundaries': {'unmatched_begins': len(callback_starts), 'unmatched_ends': unmatched_ends},
+            'callback_duration_ns': distribution(callback_durations),
             'clock_sync_episodes_observed': sorted(sync_episodes),
             'duration_ns_by_kind_origin_topic': {key: distribution(values) for key, values in sorted(costs.items())},
             'callback_cadence': {topic: {'simulation_stamp': series(topic_stamps[topic]),

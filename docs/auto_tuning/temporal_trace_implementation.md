@@ -1,5 +1,24 @@
 # Instrumentação temporal read-only — implementação e limites
 
+## Auditoria offline de 2 de dezembro de 2026
+
+O commit auditado foi `72f28749c7c61ed5f7ff8818d76ce6530c3ffa78`. Ele acrescentou a captura prepare-only em 23 arquivos a partir de `094b6b4`. O histórico separa a correção dos stamps das referências, implementada em `2fb1e7c`, da auditoria que a documentou em `094b6b4`. Os resultados de custo, os 1.016 testes e a revisão descritos na entrega original abaixo referem-se ao código daquela entrega.
+
+| Achado no código publicado | Correção e limite da evidência |
+| --- | --- |
+| O supervisor envia SIGKILL ao grupo da planta também no encerramento normal. Nesse caminho, o adaptador saudável nunca chegava ao pedido de fechamento do writer. | Nos prepares normais ON, o supervisor fornece um corte diagnóstico para dois segundos antes da finalização planejada. Entre ciclos completos, o adaptador registra `PLANNED_CAPTURE_END`, solicita o fechamento assíncrono e continua supervisionado. Aos 180 s de orçamento, o alvo do marcador é 173 s e a parada planejada continua aos 175 s. A análise verifica o instante **real** do marcador. A cauda até a contenção fica fora da cobertura do trace. O footer continua obrigatório na captura normal. |
+| Uma falha de escrita ao estender o stream suprimia a tentativa de escrever a primeira FAULT no espaço já reservado. | O writer tenta gravar o slot uma vez mesmo após esse erro. Uma regressão reproduz o caso com o limite de tamanho de arquivo do kernel. A falha do stream permanece registrada. A persistência do slot ainda depende do sistema de arquivos e da sobrevivência do processo. |
+| Um footer podia ser aceito apesar de uma FAULT visível omitida do slot. Fronteiras de callback incompatíveis podiam entrar nas estatísticas. | O decoder confere a transição e a cronologia da FAULT, cruza início/fim com tópico, sequência, ciclo e relógio e calcula p99/máximo sobre pares completos. Uma regressão do relógio simulado invalida a taxa agregada através do salto. |
+| O roteiro gravava o SHA em um nome que o revisor R1 não lia. A seleção de PIDs e a fase de início das janelas não vinculavam as medidas a processos e janelas equivalentes. | O roteiro usa `checkout_commit.txt`. O sampler vincula os PIDs à sessão e mede no intervalo de 55–155 s. O revisor offline confere também a baseline, as quatro identidades e a contenção. Decodifica os três binários originais e preserva os resultados. Nos drills, uma cauda truncada continua sujeita a perda total desconhecida. |
+
+A captura mantém o produtor único, cópias limitadas e I/O de trace no writer. A medição por replay exercita o mesmo guard com tempos e entradas iguais. A assinatura dos callbacks e os campos do RMW foram conferidos no código do Iron. O build da imagem, a disponibilidade de cada metadado e o custo com writer ativo dependem do host. A medição de microssegundos da entrega anterior é histórica. A fonte do `TwistStamped`, o core do guard, os watchdogs e o limite de coerência de 100 ms conservam o comportamento anterior.
+
+No checkout original, a suíte completa reproduziu **1.016 testes aprovados**. No checkout revisado, **1.049 testes passaram**, com 33 regressões adicionais, zero falhas, erros ou testes ignorados. Comando em ambos os checkouts: `/usr/bin/python3 -m unittest discover -s tests -v`. O ambiente offline usou Python 3.13.5 e g++ 14.2.0. Os builds dos testes C++ usam o core real e interfaces ROS substitutas. O teste integrado OFF/ON usa capturas binárias e evidências R1 sintéticas.
+
+A qualificação operacional usa os blocos e os critérios quantitativos do [runbook revisado](temporal_trace_readonly_runbook.md). Um resultado da triagem OFF/ON refere-se à imagem, à janela e ao par de execuções registrados. A atribuição de atraso a produtor, transporte ou executor requer identidade de amostra e domínios de tempo demonstrados. O operador decide separadamente sobre qualquer ensaio de deslocamento.
+
+## Entrega original de 30 de novembro de 2026
+
 Base consultada antes de alterar: `094b6b4e8ddf197a9e4035e94af28d44228901b0`.
 HEAD remoto e checkout limpo concordavam; PR #2 aberta, DRAFT, sem merge.
 Esta entrega implementa o [plano revisado](read_only_temporal_instrumentation_plan.md)

@@ -314,6 +314,11 @@ int main(int argc, char ** argv)
     execute = mode == "execute";
     const bool trace_enabled = node->declare_parameter<bool>("temporal_trace_enabled", false);
     if (trace_enabled && execute) {throw std::runtime_error("Temporal trace is restricted to read-only prepare");}
+    const auto cutoff = node->declare_parameter<double>("temporal_trace_cutoff_monotonic_s", 0.0);
+    const auto cutoff_ns = temporal::observed_ns(cutoff);
+    if (cutoff != 0.0 && (!trace_enabled || cutoff_ns <= 0)) {
+      throw std::runtime_error("Invalid read-only temporal trace cutoff");
+    }
     const auto directory = node->declare_parameter<std::string>("evidence_dir", "");
     lease_path = node->declare_parameter<std::string>("supervisor_lease", "");
     run_id = node->declare_parameter<std::string>("run_id", "");
@@ -486,7 +491,7 @@ int main(int argc, char ** argv)
     unsigned long prior_sync_episodes = 0, prior_sync_recoveries = 0;
     heartbeat();
     while (rclcpp::ok() && guard->state != "FAULT") {
-      trace_context.begin_cycle();
+      trace_context.begin_cycle(cutoff_ns);
       {
         auto spin_trace = trace_context.span(temporal::Origin::SPIN);
         rclcpp::spin_some(node);

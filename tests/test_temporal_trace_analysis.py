@@ -216,6 +216,31 @@ class TemporalTraceAnalysisTests(unittest.TestCase):
                 self.trace([make_record()], footer=footer)
                 self.assertEqual(self.report()['status'], 'TRACE_CORRUPT')
 
+    def test_clean_footer_cannot_prove_absence_when_stream_observed_fault(self):
+        self.trace([make_record(kind=2, phase=2, flags=6144, begin=100, end=110, after=4)],
+                   footer=make_footer(1, 1))
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_CORRUPT')
+        self.assertFalse(report['first_fault_absence_proven_in_capture'])
+        self.assertIn('FOOTER_OMITS_OBSERVED_FAULT', [x['reason'] for x in report['issues']])
+
+    def test_reserved_slot_cannot_contradict_observed_guard_call_reason(self):
+        common = dict(phase=2, mono=120, flags=6144, begin=110, end=120, after=4, origin=3)
+        guard = make_record(1, kind=2, reason='ORIGINAL', **common)
+        fault = make_record(2, kind=9, reason='DIFFERENT', **common)
+        self.trace([guard], fault=fault, footer=make_footer(2, 1, status=8 | 16 | 32))
+        self.assertEqual(self.report()['status'], 'TRACE_CORRUPT')
+
+    def test_reserved_fault_seq_and_bracket_agree_with_monotonic_order(self):
+        common = dict(kind=9, phase=2, mono=120, flags=6144, begin=110, end=120, after=4)
+        for before, after, change in ((121, 130, {}), (110, 119, {}), (110, 130, {'end': 118}),
+                                      (110, 130, {'before': 4})):
+            with self.subTest(before=before, after=after, change=change):
+                self.trace([make_record(1, mono=before), make_record(3, mono=after)],
+                           fault=make_record(2, **{**common, **change}),
+                           footer=make_footer(3, 2, status=8 | 16 | 32))
+                self.assertEqual(self.report()['status'], 'TRACE_CORRUPT')
+
     def test_footer_after_bytes_is_corrupt_and_is_not_clean_validation(self):
         self.trace([make_record()], footer=make_footer(1, 1), extra=b'x')
         report = self.report()
@@ -238,6 +263,64 @@ class TemporalTraceAnalysisTests(unittest.TestCase):
         self.assertEqual(cadence['simulation_stamp']['rate_hz'], 10)
         self.assertEqual(cadence['processing_monotonic']['rate_hz'], 5)
         self.assertEqual(report['duration_ns_by_kind_origin_topic']['CALLBACK:CALLBACK:/clock']['max'], 5000)
+        self.assertEqual(report['callback_duration_ns'], analysis.distribution([5000, 5000]))
+
+    def test_callback_durations_pool_samples_across_topics(self):
+        records = []
+        for i, (topic, duration) in enumerate(((1, 3), (2, 6), (2, 25))):
+            start = 1000 + i * 100
+            common = dict(kind=1, origin=1, callback=i + 1, topic=topic, topic_seq=(1, 1, 2)[i])
+            records.append(make_record(2 * i + 1, phase=1, mono=start, **common))
+            records.append(make_record(2 * i + 2, phase=2, mono=start + duration, begin=start,
+                                       end=start + duration, flags=6144, **common))
+        self.trace(records, footer=make_footer(6, 6))
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_COMPLETE')
+        self.assertEqual(report['callback_duration_ns'], analysis.distribution([3, 6, 25]))
+
+    def test_no_aggregate_cadence_across_simulated_clock_regression(self):
+        result = analysis.series([100, 50, 200])
+        self.assertEqual(result['regressions'], 1)
+        self.assertIsNone(result['rate_hz'])
+        self.assertEqual(result['interval_ns']['min'], -50)
+
+    def test_unidentified_callback_end_cannot_pair_with_absent_begin(self):
+        self.trace([make_record(kind=1, phase=2)], footer=make_footer(1, 1))
+        self.assertEqual(self.report()['status'], 'TRACE_CORRUPT')
+
+    def test_callback_end_requires_same_topic_generation_cycle_and_boundaries(self):
+        common = dict(kind=1, callback=1, topic=1, topic_seq=1, cycle=1)
+        begin = make_record(1, phase=1, mono=110, **common)
+        end = dict(**common, phase=2, mono=120, flags=6144, begin=110, end=120)
+        for field in ('topic', 'topic_seq', 'cycle', 'begin', 'end'):
+            with self.subTest(field=field):
+                damaged = {**end, field: end[field] - 1 if field == 'end' else end[field] + 1}
+                self.trace([begin, make_record(2, **damaged)], footer=make_footer(2, 2))
+                report = self.report()
+                self.assertEqual(report['status'], 'TRACE_CORRUPT')
+                self.assertEqual(report['callback_duration_ns']['count'], 0)
+
+    def test_planned_capture_marker_is_distinct_from_clean_footer(self):
+        self.trace([make_record()], footer=make_footer(1, 1))
+        self.assertIsNone(self.report()['planned_capture_end_monotonic_ns'])
+        marker = make_record(2, kind=10, origin=22, reason='PLANNED_CAPTURE_END')
+        self.trace([make_record(), marker], footer=make_footer(2, 2))
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_COMPLETE')
+        self.assertEqual(report['planned_capture_end_monotonic_ns'], 120)
+        self.trace([make_record(), marker])
+        self.assertEqual(self.report()['status'], 'TRACE_INCOMPLETE')
+
+    def test_planned_capture_marker_must_be_valid_and_last(self):
+        good = dict(kind=10, phase=0, origin=22, reason='PLANNED_CAPTURE_END')
+        for changed in ({'kind': 3}, {'phase': 2}, {'reason': 'OTHER'}, {'topic': 1}, {'mono': 0}):
+            with self.subTest(changed=changed):
+                self.trace([make_record(1, **{**good, **changed})], footer=make_footer(1, 1))
+                report = self.report()
+                self.assertEqual(report['status'], 'TRACE_CORRUPT')
+                self.assertIsNone(report['planned_capture_end_monotonic_ns'])
+        self.trace([make_record(1, **good), make_record(2)], footer=make_footer(2, 2))
+        self.assertEqual(self.report()['status'], 'TRACE_CORRUPT')
 
     def test_missing_callback_boundary_is_explicit_even_if_footer_counts_match(self):
         self.trace([make_record(kind=1, phase=2, callback=1, topic=1, topic_seq=1)],

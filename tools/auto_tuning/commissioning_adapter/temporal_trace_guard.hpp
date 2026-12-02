@@ -67,7 +67,32 @@ public:
   {sink_ = sink; guard_ = guard;}
 
   bool enabled() const noexcept {return sink_ != nullptr && guard_ != nullptr;}
-  void begin_cycle() noexcept {if (enabled()) {++cycle_seq_;}}
+  // The adapter enters here between executor cycles, with every prior scope
+  // closed. A planned cutoff seals only the diagnostic producer. The control
+  // loop and independent containment keep their original termination paths.
+  void begin_cycle(std::int64_t cutoff_ns = 0) noexcept
+  {
+    if (!enabled()) {return;}
+    if (cutoff_ns > 0) {
+      const auto now = clock_();
+      if (now >= cutoff_ns) {
+        Record end;
+        end.kind = Kind::TERMINAL;
+        end.origin = Origin::PLANNED_CAPTURE_END;
+        end.cycle_seq = cycle_seq_;
+        end.monotonic_ns = now;
+        snapshot(end);
+        end.state_before = end.state_after;
+        constexpr char reason[] = "PLANNED_CAPTURE_END";
+        copy_reason(end, reason, sizeof(reason) - 1);
+        sink_->capture(end);
+        sink_->request_stop();
+        bind(nullptr, nullptr);
+        return;
+      }
+    }
+    ++cycle_seq_;
+  }
 
   class Scope
   {

@@ -47,7 +47,8 @@ struct FixedSink {
   std::array<Record,2048> records{};
   std::size_t size=0;
   std::uint64_t seq=0,dropped=0;
-  bool drop=false,failed=false,have_fault=false;
+  bool drop=false,failed=false,have_fault=false,stopped=false;
+  void request_stop() noexcept {stopped=true;}
   Record fault{};
   std::uint64_t capture(Record r) noexcept {
     r.seq=++seq;
@@ -146,6 +147,20 @@ int main(int argc,char ** argv) {
       auto call=c.guard_call(Origin::OBSERVE_CLOCK);CHECK(call.time(-0.0)==0);CHECK(std::signbit(call.time(-0.0)));
       auto span=c.span(Origin::HEARTBEAT);span.end();span.end();}
     count_allocations=false;CHECK(suppliers==0&&clock_calls==0&&allocations==0&&sink->seq==0);
+  } else if(test=="cutoff_between_cycles_seals_only_diagnostic_producer") {
+    Guard g(geometry(),false,0,120);BasicContext<FixedSink> c(sink.get(),&g,fake_clock);
+    const auto cutoff=ticks+4;c.begin_cycle(cutoff);
+    {auto scope=c.span(Origin::SPIN);CHECK(!sink->stopped);}
+    CHECK(sink->size==2&&sink->records[1].cycle_seq==1&&c.enabled());
+    c.begin_cycle(cutoff);
+    CHECK(!c.enabled()&&sink->stopped&&sink->size==3&&!sink->have_fault);
+    const auto & end=sink->records[2];
+    CHECK(end.kind==Kind::TERMINAL&&end.origin==Origin::PLANNED_CAPTURE_END&&end.phase==Phase::INSTANT);
+    CHECK(end.monotonic_ns==cutoff&&end.cycle_seq==1&&end.state_before==State::ARMING&&end.state_after==State::ARMING);
+    CHECK(std::string(end.reason.data(),end.reason_size)=="PLANNED_CAPTURE_END");
+    const auto calls=clock_calls;c.begin_cycle(cutoff);
+    {auto scope=c.guard_call(Origin::OBSERVE_CLOCK);g.observe_clock(-1,scope.time(2));}
+    CHECK(g.state=="FAULT"&&sink->size==3&&!sink->have_fault&&calls==clock_calls);
   } else if(test=="callback_entry_precedes_metadata_extraction") {
     Guard g(geometry(),false,0,120);BasicContext<FixedSink> c(sink.get(),&g,fake_clock);
     clock_calls=0;const auto initial=ticks;
@@ -256,14 +271,15 @@ int main(int argc,char ** argv) {
     {auto cb=c.callback(Topic::CLOCK,m);}
     CHECK(sink->records[4].gid_size==24&&(sink->records[4].flags&GID_PRESENT));
     CHECK(sink->records[4].flags&GID_TRUNCATED);
-  } else if(test=="write_zero_gid_fixture") {
+  } else if(test=="write_zero_gid_fixture" || test=="write_cutoff_fixture") {
     CHECK(argc==3);Config config;config.directory=argv[2];config.run_id=std::string(32,'d');
     config.source_commit=std::string(40,'e');config.image_id="sha256:"+std::string(64,'f');
     config.process_id=static_cast<std::uint64_t>(::getpid());
     Trace backend(config);Guard g(geometry(),false,0,120);Context c(&backend,&g);
     MessageMetadata m;m.publisher_gid_size=16;m.metadata_support=METADATA_GID;
     {auto cb=c.callback(Topic::CLOCK,m);}
-    backend.request_stop();
+    if(test=="write_cutoff_fixture") {c.begin_cycle(1);CHECK(!c.enabled());}
+    else {backend.request_stop();}
     for(unsigned n=0;n<2000&&!backend.status().clean_close;++n) {std::this_thread::sleep_for(std::chrono::milliseconds(1));}
     CHECK(backend.status().clean_close);
   } else if(test=="early_return_and_nested_scope_correlation") {
@@ -345,6 +361,7 @@ int main(int argc,char ** argv) {
 
 CASES = (
     'disabled_has_no_metadata_snapshot_clock_or_allocation',
+    'cutoff_between_cycles_seals_only_diagnostic_producer',
     'callback_entry_precedes_metadata_extraction',
     'enabled_scope_has_no_allocation',
     'coherent_all_callback_command_orders',
@@ -416,6 +433,26 @@ class TemporalTraceGuardTests(unittest.TestCase):
             self.assertIsNone(item['publisher_gid_hex'])
             self.assertIsNone(item['publisher_gid_size'])
             self.assertIn('GID', item['rmw_metadata_support'])
+
+    def test_actual_writer_persists_planned_marker_before_footer(self):
+        path = ROOT / 'tools/auto_tuning/analyze_temporal_trace.py'
+        spec = importlib.util.spec_from_file_location('trace_window_decoder', path)
+        decoder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(decoder)
+        with tempfile.TemporaryDirectory(prefix='nav2-trace-cutoff-') as directory:
+            subprocess.run([str(self.binary), 'write_cutoff_fixture', directory],
+                           check=True, capture_output=True, text=True, timeout=15)
+            records = []
+            result = decoder.analyze(Path(directory) / 'temporal_trace.bin', 'd' * 32,
+                                     emit=records.append)
+        self.assertEqual(result['status'], 'TRACE_COMPLETE', result['issues'])
+        self.assertEqual(records[-1]['kind'], 'FOOTER')
+        marker = records[-2]
+        self.assertEqual(marker['kind'], 'TERMINAL')
+        self.assertEqual(marker['origin_name'], 'PLANNED_CAPTURE_END')
+        self.assertEqual(marker['phase'], 'INSTANT')
+        self.assertGreaterEqual(marker['monotonic_ns'], records[-3]['monotonic_ns'])
+        self.assertEqual(result['records_dropped_reported'], 0)
 
 
 for _case in CASES:

@@ -21,7 +21,7 @@ Os testes com substitutos de ROS não validam DDS, descoberta ou latência.
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   read -r -p 'Checkout absoluto da entrega: ' trace_repo
   read -r -p 'SHA completo publicado da entrega: ' trace_commit
   [[ "$trace_repo" = /* && "$trace_commit" =~ ^[0-9a-f]{40}$ ]]
@@ -50,7 +50,7 @@ com relatório produzido; código 3 é erro de análise. Nenhum deles é aprova�
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   read -r -p 'Checkout absoluto com o decoder: ' trace_repo
   read -r -p 'Arquivo absoluto temporal_trace.bin preservado: ' trace_input
   read -r -p 'Run ID esperado do manifest (32 hex): ' trace_run
@@ -67,57 +67,98 @@ com relatório produzido; código 3 é erro de análise. Nenhum deles é aprova�
   set -e
   printf '%s\n' "$trace_decode_rc" > "$trace_decode/exit-code.txt"
   cat "$trace_decode/console.log"
-  test "$trace_decode_rc" -le 2
+  exit "$trace_decode_rc"
 )
 ~~~
 
 ## 2. Uma imagem nova, um source, build e probe
 
-Somente na etapa futura autorizada. Build executa validação em container;
-probe inicia ROS/Gazebo. O bloco cria um worktree novo e mantém todos os
-artefatos anteriores. Não substituir taxa, plugin, executor, QoS ou limites.
+Executar somente após autorização específica para a imagem nova. No
+`ipt-sim-01`, abrir dois terminais Bash na sessão gráfica do operador
+(`DISPLAY=:1`). Usar o terminal A para cada bloco desta seção. O primeiro
+bloco já roda a suíte offline no checkout real. A etapa 1 é opcional em outro
+workspace. Guardar a raiz criada e pausar entre os blocos para revisar as
+saídas. Um SHA remoto novo exige revisão antes do checkout.
 
 ~~~bash
 (
-  set -euo pipefail
-  read -r -p 'Checkout existente absoluto no host: ' trace_previous
-  read -r -p 'SHA completo futuro revisado: ' trace_commit
+  set -Ceuo pipefail
+  umask 077
+  test "$(hostname -s)" = ipt-sim-01
+  test "${DISPLAY:-}" = :1
+  read -r -p 'Checkout Git existente (caminho absoluto): ' trace_previous
+  read -r -p 'SHA de 40 caracteres revisado e autorizado: ' trace_commit
   [[ "$trace_previous" = /* && "$trace_commit" =~ ^[0-9a-f]{40}$ ]]
   trace_root=$(mktemp -d "$HOME/nav2-temporal-readonly.XXXXXXXX")
   printf 'GUARDE ESTA RAIZ: %s\n' "$trace_root"
-  printf '%s\n' "$trace_commit" > "$trace_root/commit.txt"
-  git -C "$trace_previous" fetch origin engineering/2026-10-preflight-gates \
+  git -C "$trace_previous" fetch origin refs/heads/engineering/2026-10-preflight-gates \
     2>&1 | tee "$trace_root/fetch.log"
-  git -C "$trace_previous" merge-base --is-ancestor "$trace_commit" FETCH_HEAD
+  test "$(git -C "$trace_previous" rev-parse FETCH_HEAD)" = "$trace_commit"
   git -C "$trace_previous" merge-base --is-ancestor \
-    094b6b4e8ddf197a9e4035e94af28d44228901b0 "$trace_commit"
+    72f28749c7c61ed5f7ff8818d76ce6530c3ffa78 "$trace_commit"
   GIT_LFS_SKIP_SMUDGE=1 git -C "$trace_previous" worktree add --detach \
-    "$trace_root/gps_truck_nav" "$trace_commit" \
-    2>&1 | tee "$trace_root/checkout.log"
+    "$trace_root/gps_truck_nav" "$trace_commit" 2>&1 | tee "$trace_root/checkout.log"
   cd "$trace_root/gps_truck_nav"
+  git rev-parse HEAD > "$trace_root/checkout_commit.txt"
+  test "$(cat "$trace_root/checkout_commit.txt")" = "$trace_commit"
+  git lfs fetch origin "$trace_commit" 2>&1 | tee "$trace_root/lfs-fetch.log"
   git lfs checkout 2>&1 | tee "$trace_root/lfs-checkout.log"
   git lfs fsck 2>&1 | tee "$trace_root/lfs-fsck.log"
-  test "$(git rev-parse HEAD)" = "$trace_commit"
+  git lfs ls-files --long > "$trace_root/lfs-files.txt"
+  awk '$2 == "-" { missing++ } END { exit (NR == 0 || missing != 0) }' "$trace_root/lfs-files.txt"
   test -z "$(git status --porcelain)"
   /usr/bin/python3 -m unittest discover -s tests -v \
     2>&1 | tee "$trace_root/offline-tests.log"
+  test -z "$(git status --porcelain)"
   /usr/bin/python3 -I tools/auto_tuning/desktop_display.py diagnose \
     --output-dir "$trace_root/display-diagnostic" \
     2>&1 | tee "$trace_root/display-console.log"
-  /usr/bin/python3 -I tools/auto_tuning/local_phase_a.py build \
-    --repo "$trace_root/gps_truck_nav" --output-dir "$trace_root/build" \
-    2>&1 | tee "$trace_root/build-console.log"
-  /usr/bin/python3 -I tools/auto_tuning/local_phase_a.py probe \
-    --repo "$trace_root/gps_truck_nav" --build-dir "$trace_root/build" \
-    --output-dir "$trace_root/probe" --navigation-profile candidate20kmh \
-    2>&1 | tee "$trace_root/probe-console.log"
 )
 ~~~
 
-Exigir DISPLAY_DIAGNOSTIC_PASS, IMAGE_VALIDATED e OBSERVATIONS_COLLECTED.
-Qualquer falha interrompe a sequência, sem retry automático. Registrar digest
-imutável, source manifest, inventário de pacotes e logs. Não reconstruir entre
-baseline e trace: os quatro prepares seguintes usam a mesma imagem.
+**Pausa antes do build.** Conferir SHA, suíte offline, hidratação LFS e
+`DISPLAY_DIAGNOSTIC_PASS` com credencial temporária revogada e removida.
+Falha interrompe a sequência e preserva a raiz para investigação.
+
+~~~bash
+(
+  set -Ceuo pipefail
+  read -r -p 'Raiz absoluta da etapa de checkout: ' trace_root
+  [[ "$trace_root" = /* ]]
+  cd "$trace_root/gps_truck_nav"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
+  test ! -e "$trace_root/build"
+  exec 3> "$trace_root/build-console.log"
+  /usr/bin/python3 -I tools/auto_tuning/local_phase_a.py build \
+    --repo "$PWD" --output-dir "$trace_root/build" \
+    2>&1 | tee /dev/fd/3
+)
+~~~
+
+**Pausa antes do probe.** Conferir `IMAGE_VALIDATED`, SHA do source, digest
+imutável, validação da imagem e encerramento do container de build em
+`build/status.json`.
+
+~~~bash
+(
+  set -Ceuo pipefail
+  read -r -p 'Raiz absoluta contendo o build revisado: ' trace_root
+  [[ "$trace_root" = /* ]]
+  cd "$trace_root/gps_truck_nav"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
+  test ! -e "$trace_root/probe"
+  exec 3> "$trace_root/probe-console.log"
+  /usr/bin/python3 -I tools/auto_tuning/local_phase_a.py probe \
+    --repo "$PWD" --build-dir "$trace_root/build" \
+    --output-dir "$trace_root/probe" --navigation-profile candidate20kmh \
+    2>&1 | tee /dev/fd/3
+)
+~~~
+
+**Pausa antes da baseline.** Exigir `OBSERVATIONS_COLLECTED`, revisar
+`probe/status.json`, `probe/runtime_probe/readiness.json`, o encerramento e o vínculo
+source/imagem/perfil. As quatro preparações e a coleta separada de metadados
+usam este mesmo build/probe. Manter cada saída original, inclusive em falha.
 
 ## 3. Baseline OFF, normal ON e duas contenções ON
 
@@ -141,13 +182,17 @@ existentes do supervisor para avaliar essas fases separadamente.
 
 No terminal A, executar o bloco completo uma vez para cada caso, nesta ordem:
 baseline-normal, prepare-normal, prepare-adapter, prepare-session.
-Durante os dois casos normais, executar o bloco do terminal B após READY,
-enquanto restarem pelo menos 125 s antes da finalização planejada. Não abrir
-ROS CLI, coletar hashes nem executar readbacks adicionais nessa comparação.
+Para cada caso normal, iniciar o bloco do terminal B logo após lançar o
+comando no A, deixando-o aguardar READY. A resolução de identidades ocorre
+antes da janela. Somente o sampler externo deve observar o par de overhead.
+Após cada caso, revisar o relatório, a telemetria normal quando exigida,
+encerramento, revogação X11 e dados do sampler antes de avançar ao seguinte.
+Se uma prova falhar, preservar os arquivos e passar à análise offline.
+Não repetir a coleta para buscar PASS.
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   read -r -p 'Raiz absoluta criada na etapa 2: ' trace_root
   read -r -p 'Caso (baseline-normal/prepare-normal/prepare-adapter/prepare-session): ' trace_case
   [[ "$trace_root" = /* ]]
@@ -159,196 +204,101 @@ ROS CLI, coletar hashes nem executar readbacks adicionais nessa comparação.
     *) exit 2 ;;
   esac
   cd "$trace_root/gps_truck_nav"
-  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/commit.txt")"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
   test -z "$(git status --porcelain)"
   test ! -e "$trace_root/$trace_case"
-  test ! -e "$trace_root/$trace_case-console.log"
+  exec 3> "$trace_root/$trace_case-console.log"
   /usr/bin/python3 -I tools/auto_tuning/commissioning.py prepare \
     --repo "$trace_root/gps_truck_nav" --build-dir "$trace_root/build" \
     --probe-dir "$trace_root/probe" --output-dir "$trace_root/$trace_case" \
     --gui-mode desktop --fault-drill "$trace_drill" --duration 180 $trace_flag \
-    2>&1 | tee "$trace_root/$trace_case-console.log"
+    2>&1 | tee /dev/fd/3
 )
 ~~~
 
-Terminal B: a captura abaixo usa somente Docker stats/top e leitura de /proc
-e arquivos de evidência. Não inicia contexto ROS. Identifica o container por
-manifest/CID/labels/imagem/isolation, e os PIDs do host pelo executável,
-recusando ambiguidades. Não exporta argv ou ambiente. A amostragem fixa de
-10 ms é somente medição externa; não introduz espera nos guards nem tenta
-recuperar uma falha. O mesmo sampler deve ser usado OFF e ON.
-Permissões insuficientes, PID alterado, sessão encerrada ou salto de heartbeat
-ficam como dados ausentes/inconclusivos; não completar por interpolação.
+Terminal B, na mesma sessão gráfica do `ipt-sim-01`, durante cada caso
+normal. O sampler lê `docker inspect/top/stats`, `/proc` e os arquivos de
+evidência. Ele associa o PID de namespace informado pelo guard ao PID do
+host listado no container e verifica o início do processo durante a medida.
+O nome curto do processo vem do kernel. As mesmas leituras são usadas OFF/ON.
+A janela é fixa entre 55 s e 155 s desde o início do orçamento de 180 s.
+Os horários das linhas de CPU medem a leitura no host. Uma lacuna de mais de
+3 s na série de médias Docker, um heartbeat pulado ou uma identidade ausente
+torna a comparação inconclusiva. O RSS é máximo **amostrado** a cada 10 ms.
 
 ~~~bash
 (
-  set -euo pipefail
-  umask 077
+  set -Ceuo pipefail
   read -r -p 'Raiz absoluta da etapa 2: ' trace_root
   read -r -p 'Caso normal em execução (baseline-normal/prepare-normal): ' trace_case
   [[ "$trace_root" = /* ]]
-  case "$trace_case" in baseline-normal|prepare-normal) ;; *) exit 2 ;; esac
-  trace_metrics=$(mktemp -d "$trace_root/$trace_case-metrics.XXXXXXXX")
-  /usr/bin/python3 -I - "$trace_root" "$trace_case" "$trace_metrics" <<'PY'
-import hashlib, json, math, os, pathlib, subprocess, sys, time
-root, case, out = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
-repo, session = root / 'gps_truck_nav', root / case
-sys.path.insert(0, str(repo / 'tools/auto_tuning'))
-import commissioning_supervision as safety
-manifest = json.loads((session / 'manifest.json').read_text())
-assert manifest['mode'] == 'prepare' and manifest['fault_drill'] == 'none'
-assert manifest.get('temporal_trace_enabled', False) == (case == 'prepare-normal')
-cid = (session / 'container.id').read_text().strip()
-assert cid == manifest['container_id']
-docker = ['/usr/bin/docker', '--host', 'unix:///var/run/docker.sock']
-fmt = '{"Id":{{json .Id}},"Image":{{json .Image}},"State":{{json .State}},"Config":{"Labels":{{json .Config.Labels}}},"HostConfig":{"NetworkMode":{{json .HostConfig.NetworkMode}}}}'
-info = json.loads(subprocess.check_output(docker + ['inspect', '--format', fmt, cid], timeout=10))
-safety.verify_container(info, manifest)
-assert info['State']['Running'] is True
-guard = json.loads((session / 'guard_heartbeat.json').read_text())
-assert guard['run_id'] == manifest['run_id'] and guard['ready'] is True
-assert 0 <= time.monotonic() - guard['monotonic_s'] < 1
-assert manifest['deadline_plan']['planned_completion_monotonic_s'] - time.monotonic() >= 125
-top = subprocess.check_output(docker + ['top', cid, '-eo', 'pid'], timeout=10).decode().splitlines()[1:]
-assert 0 < len(top) <= 2048
-roles = {'gzserver': [], 'commissioning_adapter': []}
-for line in top:
-    pid = int(line.strip())
-    try:
-        name = pathlib.Path(os.readlink('/proc/%d/exe' % pid)).name
-        if name in roles:
-            roles[name].append(pid)
-    except OSError:
-        continue
-assert all(len(pids) == 1 for pids in roles.values()), 'Ambiguous/unavailable mapped process identity'
-def process_stat(pid):
-    with open('/proc/%d/stat' % pid, 'rb') as stream:
-        raw = stream.read(8193)
-    assert len(raw) <= 8192
-    fields = raw.rpartition(b')')[2].split()
-    return int(fields[19]), int(fields[21]) * os.sysconf('SC_PAGE_SIZE')
-pids = {role: values[0] for role, values in roles.items()}
-starts = {role: process_stat(pid)[0] for role, pid in pids.items()}
-stats_path = out / 'docker-stats.jsonl'
-events, seen, errors, rss_peak = [], None, [], 0
-start = time.monotonic()
-with stats_path.open('x') as stats:
-    worker = subprocess.Popen(['timeout', '--signal=TERM', '--kill-after=2s', '100s']
-        + docker + ['stats', '--format', '{{json .}}', cid], stdout=stats, stderr=subprocess.STDOUT)
-    try:
-        for sample in range(10000):
-            now = time.monotonic()
-            if now - start >= 100:
-                break
-            try:
-                fd = os.open(session / 'adapter/adapter_heartbeat.json', os.O_RDONLY | os.O_NOFOLLOW)
-                try:
-                    raw = os.read(fd, 65537)
-                finally:
-                    os.close(fd)
-                assert len(raw) <= 65536
-                hb = json.loads(raw)
-                assert hb['run_id'] == manifest['run_id']
-                seq, stamp = hb['seq'], hb['monotonic_s']
-                assert type(seq) is int and isinstance(stamp, (int, float)) and math.isfinite(stamp)
-                if seq != seen:
-                    events.append({'seq': seq, 'producer_monotonic_s': stamp,
-                        'sample_begin_monotonic_s': now, 'sample_end_monotonic_s': time.monotonic()})
-                    seen = seq
-                rss = 0
-                for role, pid in pids.items():
-                    ticks, resident = process_stat(pid)
-                    assert ticks == starts[role] and resident >= 0
-                    rss += resident
-                rss_peak = max(rss_peak, rss)
-            except (OSError, ValueError, KeyError, AssertionError) as error:
-                errors.append({'sample': sample, 'type': type(error).__name__})
-                break
-            target = start + (sample + 1) * 0.01
-            time.sleep(max(0.0, target - time.monotonic()))
-    finally:
-        end = time.monotonic()
-        code = worker.wait(timeout=5) if end - start >= 100 else None
-        if code is None:
-            worker.terminate()
-            try:
-                code = worker.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                worker.kill()
-                code = worker.wait(timeout=3)
-skips = [(a['seq'], b['seq']) for a, b in zip(events, events[1:]) if b['seq'] != a['seq'] + 1]
-gaps = [b['producer_monotonic_s'] - a['producer_monotonic_s'] for a, b in zip(events, events[1:])]
-coverage = bool(events and events[0]['sample_begin_monotonic_s'] - start <= 0.1
-    and end - events[-1]['sample_end_monotonic_s'] <= 0.1)
-complete = not errors and not skips and len(events) >= 2 and end - start >= 99 and coverage
-report = {'run_id': manifest['run_id'], 'case': case, 'image_id': manifest['image_id'],
-    'source': manifest['source'], 'model_sha256': manifest['model_sha256'],
-    'protocol_sha256': manifest['protocol_sha256'], 'trace_enabled': manifest.get('temporal_trace_enabled', False),
-    'started_monotonic_s': start, 'finished_monotonic_s': end, 'processes': pids,
-    'process_start_ticks': starts, 'sample_period_s': 0.01, 'events': events,
-    'errors': errors, 'sequence_gaps': skips, 'window_edges_covered': coverage,
-    'heartbeat_sequence_complete_in_observed_window': complete,
-    'max_heartbeat_gap_s': max(gaps) if complete and all(x > 0 for x in gaps) else None,
-    'peak_summed_rss_bytes': rss_peak if not errors else None, 'docker_stats_exit': code,
-    'limitations': ['Polling can miss overwritten beats; no skipped sequence is certified.',
-        'RSS is sampled, not a continuous maximum; CPU and RSS are screening metrics.',
-        'The external observer perturbs scheduling equally by protocol, not provably equally in effect.',
-        'This window excludes startup and containment and cannot establish worst-case latency.']}
-with (out / 'sampling.json').open('x') as stream:
-    json.dump(report, stream, indent=2)
-print(out)
-assert complete and report['max_heartbeat_gap_s'] is not None and code in (0, 124)
-PY
+  cd "$trace_root/gps_truck_nav"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
+  /usr/bin/python3 -I tools/auto_tuning/sample_temporal_overhead.py \
+    --root "$trace_root" --case "$trace_case"
 )
 ~~~
 
-Após terminar as quatro sessões, revisar comparativamente os manifests,
-protocol/model/source/imagem e ambiente de execução. O sampler registra os
-fingerprints para essa comparação. CPU é a média dos valores CPUPerc válidos
-do docker-stats; linha de erro ou janela vazia é resultado inconclusivo.
-RSS e heartbeat vêm de sampling.json. Não usar apenas o heartbeat terminal
-para alegar histórico de gaps. Não introduzir uma quarta prova dinâmica
-para preencher lacunas.
+Exigir `SAMPLING_COMPLETE` em `CASO-metrics/sampling.json`. O caso segue
+até o prazo previsto no terminal A. Registrar qualquer diferença de carga,
+sessão gráfica ou configuração entre as duas janelas, junto com a limitação
+para interpretar uma única comparação.
 
 ## 4. Fechar R1 e analisar o trace depois do encerramento
 
 As sessões mantêm duration 180 s, finalização planejada aos 175 s e o
 deadline original. Não aguardar exportação/flush para conter o container.
-O writer não é uma condição para finalizar a supervisão. Footer pode faltar
-após término normal forçado do processo ou nos drills; não aumentar o prazo
-para produzi-lo. Prefixo válido é útil, porém não demonstra perdas totais zero,
-ausência de fault ou atendimento a todos os critérios.
+A preparação normal ON solicita o fechamento da captura ao primeiro
+limite de ciclo a partir de `planned_completion_monotonic_s − 2 s`. O evento
+`PLANNED_CAPTURE_END` registra o instante observado. O guard e a telemetria
+ordinária continuam até contenção, inclusive na cauda após esse marcador.
+A captura normal deve cobrir toda a janela de comparação, com marcador e
+footer íntegros e perda zero. Em um drill a morte/trava pode impedir o
+footer. Um prefixo íntegro permite descrever apenas as amostras retidas.
+A análise offline de evidência disponível pode ser feita também após NO-GO.
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   read -r -p 'Raiz absoluta das quatro provas read-only: ' trace_root
   [[ "$trace_root" = /* ]]
   cd "$trace_root/gps_truck_nav"
-  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/commit.txt")"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
   test ! -e "$trace_root/r1-evidence-review.json"
+  exec 3> "$trace_root/r1-review-console.log"
   /usr/bin/python3 -I tools/auto_tuning/check_r1_evidence.py \
     --root "$trace_root" --output "$trace_root/r1-evidence-review.json" \
-    2>&1 | tee "$trace_root/r1-review-console.log"
-  trace_analysis=$(mktemp -d "$trace_root/trace-analysis.XXXXXXXX")
-  for trace_case in prepare-normal prepare-adapter prepare-session; do
-    trace_run=$(/usr/bin/python3 -I -c \
-      'import json,sys; print(json.load(open(sys.argv[1]))["run_id"])' \
-      "$trace_root/$trace_case/manifest.json")
-    set +e
-    /usr/bin/python3 -I tools/auto_tuning/analyze_temporal_trace.py \
-      --trace "$trace_root/$trace_case/adapter/temporal_trace.bin" \
-      --run-id "$trace_run" --output "$trace_analysis/$trace_case.json" \
-      --decoded-jsonl "$trace_analysis/$trace_case.jsonl" \
-      > "$trace_analysis/$trace_case-console.log" 2>&1
-    trace_rc=$?
-    set -e
-    printf '%s\n' "$trace_rc" > "$trace_analysis/$trace_case-exit-code.txt"
-    test "$trace_rc" -le 2
-  done
-  printf 'Revisar R1 e análises: %s\n' "$trace_analysis"
+    2>&1 | tee /dev/fd/3
 )
 ~~~
+
+O check R1 usa o SHA de `checkout_commit.txt` e as três preparações ON.
+Revisar seu resultado. A qualificação temporal confere também a baseline e
+decodifica diretamente os três binários preservados. O verificador cria um
+diretório novo contendo análises e eventos em JSON/JSONL.
+
+~~~bash
+(
+  set -Ceuo pipefail
+  read -r -p 'Raiz absoluta das provas: ' trace_root
+  [[ "$trace_root" = /* ]]
+  cd "$trace_root/gps_truck_nav"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
+  test ! -e "$trace_root/trace-analysis"
+  test ! -e "$trace_root/temporal-qualification.json"
+  /usr/bin/python3 -I tools/auto_tuning/check_temporal_qualification.py \
+    --root "$trace_root" --analysis-dir "$trace_root/trace-analysis" \
+    --output "$trace_root/temporal-qualification.json"
+)
+~~~
+
+Se faltarem pré-requisitos da comparação, decodificar qualquer captura
+disponível isoladamente pelo bloco offline da seção 1 e preservar o NO-GO
+da qualificação.
+
+Código 0 confirma os critérios de triagem. Código 2 bloqueia a
+qualificação. Ambos exigem revisão da interferência da observação externa e
+das limitações de atribuição temporal.
 
 Exigir zero publishers de atuação, contenção confirmada, Running=false,
 Pid=0 e X11 revogado. Os drills esperados não tornam trace truncado
@@ -368,26 +318,27 @@ sem extensão, retry para passar ou reutilização de Run ID.
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   read -r -p 'Raiz absoluta da etapa 2: ' trace_root
   [[ "$trace_root" = /* ]]
   cd "$trace_root/gps_truck_nav"
-  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/commit.txt")"
+  test "$(git rev-parse HEAD)" = "$(cat "$trace_root/checkout_commit.txt")"
   test -z "$(git status --porcelain)"
   test ! -e "$trace_root/metadata-normal"
+  exec 3> "$trace_root/metadata-normal-console.log"
   /usr/bin/python3 -I tools/auto_tuning/commissioning.py prepare \
     --repo "$trace_root/gps_truck_nav" --build-dir "$trace_root/build" \
     --probe-dir "$trace_root/probe" --output-dir "$trace_root/metadata-normal" \
     --gui-mode desktop --fault-drill none --duration 180 --temporal-trace \
-    2>&1 | tee "$trace_root/metadata-normal-console.log"
+    2>&1 | tee /dev/fd/3
 )
 ~~~
 
 No terminal B, após READY e ainda durante essa preparação, executar o bloco
 inteiro. O container vem do manifest/CID, nunca de busca pelo nome. Dentro
-dele, a descoberta lê apenas argv[0] limitado para selecionar gzserver e
-confere o PID do adaptador registrado pelo supervisor; não escolhe o primeiro
-resultado ambíguo. O coletor abre /proc/PID/root no namespace apropriado,
+dele, a descoberta cruza o executável com o PID do adaptador no guard,
+exige um único gzserver e registra o início dos dois processos em ticks.
+O relatório do coletor precisa corresponder a essas identidades. O coletor abre /proc/PID/root no namespace apropriado,
 compara device/inode e PID/mapas antes/depois. O JSON novo herda uid/gid do
 diretório /evidence e permanece 0600; falha de ownership impede escrita.
 O timeout externo limita a espera pelo cliente Docker; não garante matar uma
@@ -397,11 +348,12 @@ Truncamento/timeout do relatório é ausência de evidência, nunca prova conclu
 
 ~~~bash
 (
-  set -euo pipefail
+  set -Ceuo pipefail
   umask 077
   read -r -p 'Raiz absoluta da etapa 2, metadata-normal ainda ativo: ' trace_root
   [[ "$trace_root" = /* ]]
-  trace_meta=$(mktemp -d "$trace_root/runtime-readbacks.XXXXXXXX")
+  trace_meta="$trace_root/runtime-readbacks"
+  mkdir -m 700 "$trace_meta"
   trace_cid=$(/usr/bin/python3 -I - "$trace_root" <<'PY'
 import json, pathlib, subprocess, sys, time
 root = pathlib.Path(sys.argv[1])
@@ -416,10 +368,19 @@ fmt = '{"Id":{{json .Id}},"Image":{{json .Image}},"State":{{json .State}},"Confi
 info = json.loads(subprocess.check_output(['/usr/bin/docker', '--host', 'unix:///var/run/docker.sock',
     'inspect', '--format', fmt, cid], timeout=10))
 safety.verify_container(info, manifest)
-guard = json.loads((session / 'guard_heartbeat.json').read_text())
-assert info['State']['Running'] is True and guard['ready'] is True
-assert guard['run_id'] == manifest['run_id'] and 0 <= time.monotonic() - guard['monotonic_s'] < 1
-assert manifest['deadline_plan']['planned_completion_monotonic_s'] - time.monotonic() > 100
+assert info['State']['Running'] is True
+latest = manifest['deadline_plan']['planned_completion_monotonic_s'] - 100
+while time.monotonic() < latest:
+    try:
+        guard = json.loads((session / 'guard_heartbeat.json').read_text())
+    except FileNotFoundError:
+        guard = {}
+    if (guard.get('ready') is True and guard.get('run_id') == manifest['run_id']
+            and 0 <= time.monotonic() - guard['monotonic_s'] < 1):
+        break
+    time.sleep(.05)
+else:
+    raise SystemExit('READY não observado a tempo para os readbacks')
 print(cid)
 PY
   )
@@ -427,33 +388,39 @@ PY
     /usr/bin/docker --host unix:///var/run/docker.sock exec -i "$trace_cid" \
     python3 -I - > "$trace_meta/processes.json" <<'PY'
 import json, os, pathlib
-def basename(pid):
-    fd = os.open('/proc/%d/cmdline' % pid, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        raw = os.read(fd, 4097)
-    finally:
-        os.close(fd)
-    assert len(raw) <= 4096 and b'\0' in raw
-    return pathlib.PurePosixPath(os.fsdecode(raw.split(b'\0', 1)[0])).name
+def identity(pid):
+    root = pathlib.Path('/proc') / str(pid)
+    def start():
+        with (root / 'stat').open('rb') as stream:
+            data = stream.read(8193)
+        assert len(data) <= 8192
+        return int(data.rpartition(b')')[2].split()[19])
+    ticks = start()
+    exe = pathlib.PurePosixPath(os.readlink(root / 'exe')).name
+    assert start() == ticks
+    return exe, {'pid': pid, 'start_time_ticks': ticks}
 guard = json.loads(pathlib.Path('/evidence/guard_heartbeat.json').read_text())
 manifest = json.loads(pathlib.Path('/evidence/manifest.json').read_text())
 assert manifest['mode'] == 'prepare' and guard['run_id'] == manifest['run_id']
-adapter = guard['adapter_pid']
-assert type(adapter) is int and adapter > 0 and basename(adapter) == 'commissioning_adapter'
+adapter_pid = guard['adapter_pid']
+assert type(adapter_pid) is int and adapter_pid > 0
+exe, adapter = identity(adapter_pid)
+assert exe == 'commissioning_adapter'
 entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdecimal()]
 assert len(entries) <= 2048
 servers = []
 for entry in entries:
     try:
-        if basename(int(entry)) == 'gzserver':
-            servers.append(int(entry))
-    except (OSError, AssertionError):
+        exe, process = identity(int(entry))
+        if exe == 'gzserver':
+            servers.append(process)
+    except FileNotFoundError:
         continue
-assert len(servers) == 1 and servers[0] != adapter, 'No unique gzserver identity'
+assert len(servers) == 1 and servers[0]['pid'] != adapter_pid
 print(json.dumps({'run_id': manifest['run_id'], 'gzserver': servers[0], 'adapter': adapter}))
 PY
   read -r trace_gz_pid trace_adapter_pid < <(/usr/bin/python3 -I -c \
-    'import json,sys; p=json.load(open(sys.argv[1])); print(p["gzserver"],p["adapter"])' \
+    'import json,sys; p=json.load(open(sys.argv[1])); print(p["gzserver"]["pid"],p["adapter"]["pid"])' \
     "$trace_meta/processes.json")
   set +e
   timeout --signal=TERM --kill-after=2s 30s \
@@ -465,15 +432,24 @@ PY
   trace_identity_rc=$?
   set -e
   printf '%s\n' "$trace_identity_rc" > "$trace_meta/identity-exit-code.txt"
-  test "$trace_identity_rc" -le 2
-  /usr/bin/python3 -I - "$trace_root/metadata-normal" <<'PY'
-import os, pathlib, stat, sys
+  case "$trace_identity_rc" in 0|2) ;; *) exit "$trace_identity_rc" ;; esac
+  /usr/bin/python3 -I - "$trace_root/metadata-normal" "$trace_meta/processes.json" <<'PY'
+import json, os, pathlib, stat, sys
 parent = pathlib.Path(sys.argv[1])
 report = parent / 'runtime_identity_readback.json'
 assert not report.is_symlink()
 info, owner = report.stat(), parent.stat()
 assert stat.S_IMODE(info.st_mode) == 0o600 and (info.st_uid, info.st_gid) == (owner.st_uid, owner.st_gid)
 assert os.access(report, os.R_OK)
+roles = json.loads(pathlib.Path(sys.argv[2]).read_text())
+assert roles['run_id'] == json.loads((parent / 'manifest.json').read_text())['run_id']
+identity = json.loads(report.read_text())
+observed = {row['pid']: row for row in identity['processes']}
+for role in ('gzserver', 'adapter'):
+    expected = roles[role]
+    row = observed[expected['pid']]
+    assert row.get('kernel_identity_before') == row.get('kernel_identity_after') == expected, role
+print(identity['status'])
 PY
   for trace_topic in clock odom joint_states; do
     timeout --signal=TERM --kill-after=2s 10s \
@@ -487,8 +463,43 @@ PY
     > "$trace_meta/node-list.txt" 2>&1
   cat "$trace_meta/topic-clock.txt"
   cat "$trace_meta/node-list.txt"
+  printf 'Revisar endpoints e lista de nodes: %s\n' "$trace_meta"
+)
+~~~
+
+**Pausa no terminal B.** No relatório de `/clock`, conferir que há
+exatamente um endpoint publicador. Combinar o nome e o namespace desse
+endpoint e exigir uma única ocorrência do nome completo na lista de nodes.
+Consultar apenas esse node no bloco seguinte, durante a mesma preparação.
+Se o tempo restante for insuficiente, registrar o readback como ausente.
+
+~~~bash
+(
+  set -Ceuo pipefail
+  umask 077
+  read -r -p 'Raiz absoluta da mesma preparação metadata-normal: ' trace_root
+  [[ "$trace_root" = /* ]]
+  trace_meta="$trace_root/runtime-readbacks"
+  test ! -e "$trace_meta/clock-node-info.txt"
+  test ! -e "$trace_meta/publish-rate-readback.txt"
+  trace_cid=$(/usr/bin/python3 -I - "$trace_root" <<'PY'
+import json, pathlib, sys, time
+root = pathlib.Path(sys.argv[1])
+session = root / 'metadata-normal'
+discovery = json.loads((root / 'runtime-readbacks/processes.json').read_text())
+manifest = json.loads((session / 'manifest.json').read_text())
+guard = json.loads((session / 'guard_heartbeat.json').read_text())
+cid = (session / 'container.id').read_text().strip()
+assert manifest['mode'] == 'prepare' and manifest['temporal_trace_enabled'] is True
+assert manifest['container_id'] == cid and manifest['run_id'] == discovery['run_id'] == guard['run_id']
+assert guard['ready'] is True and 0 <= time.monotonic() - guard['monotonic_s'] < 1
+assert manifest['deadline_plan']['planned_completion_monotonic_s'] - time.monotonic() > 20
+print(cid)
+PY
+  )
   read -r -p 'Nome absoluto do único publisher de /clock observado acima: ' trace_clock_node
   [[ "$trace_clock_node" =~ ^/[A-Za-z0-9_/]+$ ]]
+  test "$(grep -Fxc -- "$trace_clock_node" "$trace_meta/node-list.txt")" -eq 1
   timeout --signal=TERM --kill-after=2s 10s \
     /usr/bin/docker --host unix:///var/run/docker.sock exec "$trace_cid" \
     bash -lc 'source /opt/ros/iron/setup.bash; exec timeout --signal=TERM --kill-after=1s 7s ros2 node info --no-daemon --spin-time 2 "$1"' \
@@ -500,6 +511,13 @@ PY
   printf 'Readbacks: %s\n' "$trace_meta"
 )
 ~~~
+
+Após a saída do terminal A, revisar o relatório da quinta preparação,
+`runtime_identity_readback.json` e os arquivos de `runtime-readbacks/`.
+Exigir Run ID próprio, o mesmo SHA/imagem/modelo/protocolo, zero publishers de
+atuação, telemetria normal verificada, container encerrado e X11 revogado.
+Usar somente entradas com mapeamento verificado ao atribuir uma biblioteca
+ao processo. Documentar campos ausentes ou parciais por tópico e por PID.
 
 Os comandos de graph/readback são compatíveis com as interfaces oficiais
 [topic info Iron](https://github.com/ros2/ros2cli/blob/iron/ros2topic/ros2topic/verb/info.py),

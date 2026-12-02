@@ -16,7 +16,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def check(root):
+def check(root, *, include_baseline=False):
     root = Path(root)
     checks = []
     identities = []
@@ -30,7 +30,10 @@ def check(root):
         and probe.get('status') == 'OBSERVATIONS_COLLECTED' and probe.get('stage') == 'probe'
         and probe.get('navigation_profile') == 'candidate20kmh'
         and probe.get('source') == source and probe.get('image_id') == image)})
-    for name, drill in (('prepare-normal', 'none'), ('prepare-adapter', 'adapter'), ('prepare-session', 'session')):
+    cases = [('prepare-normal', 'none'), ('prepare-adapter', 'adapter'), ('prepare-session', 'session')]
+    if include_baseline:
+        cases.insert(0, ('baseline-normal', 'none'))
+    for name, drill in cases:
         try:
             directory = root / name
             manifest = read(directory / 'manifest.json')
@@ -102,7 +105,7 @@ def check(root):
             checks.append({'name': name, 'passed': True, 'run_id': manifest['run_id']})
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             checks.append({'name': name, 'passed': False, 'error': f'{type(error).__name__}: {error}'})
-    checks.append({'name': 'same_model_and_protocol', 'passed': len(identities) == 3 and
+    checks.append({'name': 'same_model_and_protocol', 'passed': len(identities) == len(cases) and
                    len(set(identities)) == 1 and all(all(item) for item in identities)})
     return {'schema_version': 1, 'status': 'R1_READ_ONLY_VALIDATED' if all(c['passed'] for c in checks)
             else 'R1_EVIDENCE_FAILED', 'source': source, 'image_id': image, 'checks': checks,
