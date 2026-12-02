@@ -17,6 +17,8 @@ SOURCE = r'''
 #include "graph_diagnostics.hpp"
 #include "guard.hpp"
 #include <iostream>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -95,9 +97,286 @@ commissioning::Geometry geometry() {
   return {6.816500073351341,2.598120190224205,-1.299,20,.4797896546711007,-.524,.524,-.524,.524};
 }
 
+// ROS-independent sequence harness. Each query uses exactly one current snapshot.
+const std::string gid_a = "010f0000000000000000000000000001";
+const std::string gid_b = "010f0000000000000000000000000002";
+
+Snapshot destination(bool unknown, const std::string & gid=gid_a) {
+  Snapshot graph = snapshot(0,0,1);
+  graph.subscribers.front().gid = gid;
+  if (unknown) {
+    graph.subscribers.front().name = "_NODE_NAME_UNKNOWN_";
+    graph.subscribers.front().node_namespace = "_NODE_NAMESPACE_UNKNOWN_";
+  }
+  return graph;
+}
+
+#define REQUIRE(condition) do { if (!(condition)) { \
+  throw std::runtime_error(std::string(__func__) + ": " + #condition); } } while (false)
+
+struct PrepareRun {
+  static constexpr double start = 8.0;
+  commissioning::Guard guard{geometry(),false,start,120};
+  PrepareDiscovery discovery;
+
+  auto query(double now, const Snapshot & graph) {
+    const auto raw = assess_graph(false,graph,"");
+    const auto decision = discovery.observe(false,guard.state=="ARMING",guard.subscriber_gid,
+      graph,raw,now < guard.arming_deadline());
+    if (decision.terminal) {guard.fault(decision.reason);}
+    guard.observe_graph(now,decision.valid,raw.source,raw.actuator,
+      decision.valid ? raw.destination : "",decision.reason,decision.source_pending);
+    return decision;
+  }
+
+  void sensors(double now, double sensor_lead=0.0) {
+    guard.observe_clock(now,now);
+    guard.observe_odom(now+sensor_lead,now,0,0,0,0);
+    guard.observe_joints(now+sensor_lead,now,0,0);
+  }
+
+  void provisional(double now) {
+    const auto decision = query(now,destination(true));
+    REQUIRE(std::string(decision.discovery)=="PROVISIONAL");
+    REQUIRE(decision.candidate_gid==gid_a);
+    REQUIRE(!decision.valid && !decision.transport_valid && !decision.source_pending && !decision.terminal);
+    REQUIRE(guard.subscriber_gid.empty());
+  }
+};
+
+void resolution() {
+  PrepareRun run;
+  auto & guard = run.guard;
+  const double start = PrepareRun::start;
+  REQUIRE(!run.query(start,Snapshot{}).terminal);
+  for (int tick=0; tick<=9; ++tick) {
+    const double now = start + tick/8.0;
+    run.sensors(now);
+    run.provisional(now);
+    guard.poll(now,now);
+    REQUIRE(guard.state=="ARMING" && !guard.observations_ready(now,now));
+  }
+  const double now = start+1.125;
+  REQUIRE(guard.standstill_observed(now));
+  const auto resolved = run.query(now,destination(false));
+  REQUIRE(resolved.valid && !resolved.terminal && std::string(resolved.discovery)=="RESOLVED");
+  REQUIRE(guard.subscriber_gid==gid_a);
+  guard.poll(now,now);
+  REQUIRE(guard.state=="READY_READ_ONLY" && guard.observations_ready(now,now));
+  REQUIRE(!guard.motion_committed && guard.command_count==0);
+}
+
+void resolution_before_dwell() {
+  PrepareRun run;
+  auto & guard = run.guard;
+  const double start = PrepareRun::start;
+  run.provisional(start);
+  run.sensors(start);
+  REQUIRE(run.query(start,destination(false)).valid);
+  guard.poll(start,start);
+  REQUIRE(guard.state=="ARMING" && !guard.observations_ready(start,start));
+}
+
+void invalid_candidate() {
+  const double start = PrepareRun::start;
+  for (const std::string & gid : std::vector<std::string>{
+      "",std::string(32,'0'),"01",std::string(31,'1'),std::string(33,'1'),
+      std::string(32,'g'),std::string(32,'A')}) {
+    PrepareRun fresh;
+    const auto decision = fresh.query(start,destination(true,gid));
+    REQUIRE(decision.terminal && !decision.valid && !decision.source_pending);
+    REQUIRE(fresh.guard.state=="FAULT" && fresh.guard.subscriber_gid.empty());
+  }
+  for (bool partial : {false,true}) {
+    PrepareRun fresh;
+    auto graph = destination(true);
+    graph.subscribers[0].name = partial ? "ackermann_drive" : "_CREATED_BY_BARE_DDS_APP_";
+    if (!partial) {graph.subscribers[0].node_namespace = "_CREATED_BY_BARE_DDS_APP_";}
+    REQUIRE(fresh.query(start,graph).terminal);
+  }
+  PrepareRun fresh;
+  auto graph = destination(true);
+  graph.subscribers[0].node_namespace = "/";
+  REQUIRE(fresh.query(start,graph).terminal);
+}
+
+void lost_or_conflicting_candidate() {
+  const double start = PrepareRun::start;
+  auto normalized_only = destination(false);
+  normalized_only.subscribers[0].node_namespace.clear();  // The legacy FQN still matches.
+  auto wrong_name = destination(false);
+  wrong_name.subscribers[0].name = "unexpected";
+  std::vector<Snapshot> rejected{Snapshot{}, destination(true,gid_b), destination(false,gid_b),
+    destination(false,""), destination(true,""), normalized_only, wrong_name};
+  for (bool unknown : {true,false}) {
+    auto input = destination(unknown);
+    input.inputs.push_back(endpoint(0));
+    auto output = destination(unknown);
+    output.outputs.push_back(endpoint(1));
+    auto duplicate = destination(unknown);
+    duplicate.subscribers.push_back(duplicate.subscribers.front());
+    auto wrong_type = destination(unknown);
+    wrong_type.subscribers[0].topic_type = "geometry_msgs/msg/TwistStamped";
+    for (const auto & graph : {input, output, duplicate, wrong_type}) {
+      // A bad first snapshot must also fault immediately, even with both sentinel strings.
+      PrepareRun fresh;
+      REQUIRE(fresh.query(start,graph).terminal);
+      REQUIRE(fresh.guard.subscriber_gid.empty() && fresh.guard.state=="FAULT");
+      rejected.push_back(graph);
+    }
+  }
+  for (const auto & conflicting : rejected) {
+    PrepareRun fresh;
+    fresh.provisional(start);
+    const auto decision = fresh.query(start+.125,conflicting);
+    REQUIRE(decision.terminal && !decision.valid);
+    REQUIRE(fresh.guard.state=="FAULT" && fresh.guard.subscriber_gid.empty());
+  }
+}
+
+void loss_after_pin() {
+  PrepareRun run;
+  const double start = PrepareRun::start;
+  for (bool ready : {false,true}) {
+    for (auto graph : {destination(true),Snapshot{},destination(false,gid_b),destination(false,"")}) {
+      PrepareRun fresh;
+      const int last_tick = ready ? 8 : 0;
+      for (int tick=0; tick<=last_tick; ++tick) {
+        const double now=start+tick/8.0;
+        fresh.sensors(now);
+        REQUIRE(fresh.query(now,destination(false)).valid);
+        fresh.guard.poll(now,now);
+      }
+      REQUIRE(fresh.guard.state==(ready ? "READY_READ_ONLY" : "ARMING"));
+      REQUIRE(fresh.query(start+(last_tick+1)/8.0,graph).terminal);
+      REQUIRE(fresh.guard.state=="FAULT" && fresh.guard.subscriber_gid==gid_a);
+    }
+  }
+  auto incomplete=destination(false);
+  incomplete.subscribers[0].node_namespace.clear();
+  REQUIRE(run.query(start,incomplete).valid);  // Legacy direct discovery accepts an empty root.
+  REQUIRE(run.query(start+.125,destination(false)).valid);
+  REQUIRE(run.query(start+.25,incomplete).terminal);
+  REQUIRE(run.guard.state=="FAULT" && run.guard.subscriber_gid==gid_a);
+}
+
+void deadlines() {
+  const double start = PrepareRun::start;
+  const double deadline=start+45;
+  const double before=std::nextafter(deadline,start);
+  const double after=std::nextafter(deadline,deadline+1);
+  for (double end : {before,deadline,after}) {
+    PrepareRun late_first;
+    const auto first=late_first.query(end,destination(true));
+    REQUIRE(first.terminal==(end>=deadline) && late_first.guard.subscriber_gid.empty());
+    for (bool resolve : {false,true}) {
+      PrepareRun fresh;
+      // Dwell and leases progress while the very same GID remains unresolved.
+      for (int tick=0; tick<45*8; ++tick) {
+        const double now=start+tick/8.0;
+        fresh.sensors(now); fresh.provisional(now); fresh.guard.poll(now,now);
+        REQUIRE(fresh.guard.state=="ARMING" && fresh.guard.arming_deadline()==deadline);
+      }
+      fresh.sensors(end);
+      const auto decision=fresh.query(end,destination(!resolve));
+      fresh.guard.poll(end,end);
+      if (end>=deadline) {
+        REQUIRE(decision.terminal && !decision.valid && fresh.guard.subscriber_gid.empty());
+        REQUIRE(fresh.guard.fault_reason=="ARMING_DEADLINE_EXPIRED");
+      } else {
+        REQUIRE(!decision.terminal && decision.valid==resolve);
+        REQUIRE(fresh.guard.state==(resolve ? "READY_READ_ONLY" : "ARMING"));
+      }
+    }
+  }
+}
+
+void independent_faults() {
+  PrepareRun run;
+  auto & guard = run.guard;
+  const double start = PrepareRun::start;
+  for (double command_speed : {0.0,0.3}) {
+    PrepareRun fresh;
+    fresh.provisional(start);
+    REQUIRE(!fresh.guard.command({command_speed,0,0,0,0,0},gid_a,start,start));
+    REQUIRE(fresh.guard.fault_reason=="UNEXPECTED_COMMAND_IN_READ_ONLY_PREPARATION");
+    REQUIRE(!fresh.guard.motion_committed && fresh.guard.subscriber_gid.empty());
+  }
+  run.provisional(start);
+  guard.poll(start+.5,start);
+  REQUIRE(guard.fault_reason=="SUPERVISOR_LEASE_EXPIRED");
+  PrepareRun sensor;
+  sensor.provisional(start);
+  sensor.guard.observe_odom(start,start,.71,0,0,0);
+  REQUIRE(!sensor.query(start,destination(false)).valid);
+  REQUIRE(sensor.guard.fault_reason=="OBSERVED_MOTION_ENVELOPE_EXCEEDED");
+  REQUIRE(sensor.guard.subscriber_gid.empty());
+}
+
+void execute_sentinels() {
+  const auto pending = destination(true);
+  const auto prepare_raw = assess_graph(false,pending,"");
+  PrepareDiscovery discovery;
+  REQUIRE(!discovery.observe(false,true,"",pending,prepare_raw,true).terminal);
+  for (bool known : {false,true}) {
+    for (bool source_present : {false,true}) {
+      auto graph = destination(!known);
+      graph.outputs.push_back(endpoint(1));
+      if (source_present) {graph.inputs.push_back(endpoint(0));}
+      const auto raw = assess_graph(true,graph,own_gid);
+      REQUIRE(equal(raw,legacy(true,graph,own_gid)));
+      for (bool arming : {false,true}) {
+        for (bool before_deadline : {false,true}) {
+          for (const auto & pinned : {std::string{},gid_b}) {
+            const auto decision=discovery.observe(true,arming,pinned,graph,raw,before_deadline);
+            REQUIRE(std::string(decision.discovery)=="STRICT" && decision.candidate_gid.empty());
+            REQUIRE(decision.valid==raw.valid && decision.terminal==raw.terminal);
+            REQUIRE(decision.source_pending==raw.source_pending && decision.transport_valid==raw.transport_valid);
+            REQUIRE(details_json(true,graph,raw,own_gid,&decision)==details_json(true,graph,raw,own_gid));
+          }
+        }
+      }
+    }
+  }
+}
+
+void clock_reconciliation() {
+  PrepareRun run;
+  auto & guard = run.guard;
+  const double start = PrepareRun::start;
+  run.provisional(start);
+  run.sensors(start,.125);  // Outside the unchanged 100 ms future-stamp window.
+  guard.poll(start,start);
+  REQUIRE(!guard.clock_sync_pending && guard.clock_sync_episodes==0);
+  REQUIRE(!guard.observations_ready(start,start) && guard.subscriber_gid.empty());
+  const double now=start+.03125;
+  REQUIRE(run.query(now,destination(false)).valid);
+  guard.poll(now,now);
+  REQUIRE(guard.subscriber_gid==gid_a && guard.clock_sync_pending);
+  REQUIRE(guard.clock_sync_episodes==1 && !guard.observations_ready(now,now));
+  guard.poll(start+.125,start+.125);
+  REQUIRE(guard.fault_reason=="SENSOR_CLOCK_SYNC_TIMEOUT");
+}
+
 int main(int argc,char ** argv) {
   if(argc!=2) return 2;
   const std::string name=argv[1];
+  if(name.rfind("discovery_",0)==0) {
+    const std::map<std::string,void(*)()> cases{
+      {"resolution", resolution},
+      {"resolution_before_dwell", resolution_before_dwell},
+      {"invalid_candidate", invalid_candidate},
+      {"lost_or_conflicting_candidate", lost_or_conflicting_candidate},
+      {"loss_after_pin", loss_after_pin},
+      {"deadlines", deadlines},
+      {"independent_faults", independent_faults},
+      {"execute_sentinels", execute_sentinels},
+      {"clock_reconciliation", clock_reconciliation}
+    };
+    try {cases.at(name.substr(10))();}
+    catch (const std::exception & error) {std::cerr<<error.what()<<"\n"; return 1;}
+    std::cout<<"{\"status\":\"PASS\"}\n"; return 0;
+  }
   if(name=="differential") {
     unsigned count=0;
     for(bool execute:{false,true}) for(int ni=0;ni<=2;++ni) for(int no=0;no<=2;++no)
@@ -107,6 +386,13 @@ int main(int argc,char ** argv) {
         if(!equal(a,legacy(execute,s,own_gid))) {
           std::cerr<<"Decision drift "<<execute<<" "<<ni<<" "<<no<<" "<<ns<<" "<<vi<<" "<<vo<<" "<<vs<<"\n";
           return 1;
+        }
+        if (execute) {
+          PrepareDiscovery discovery;
+          const auto decision=discovery.observe(true,true,"",s,a,true);
+          if (decision.valid!=a.valid || decision.transport_valid!=a.transport_valid ||
+              decision.source_pending!=a.source_pending || decision.terminal!=a.terminal ||
+              std::string(decision.discovery)!="STRICT") return 4;
         }
         if((!a.failed_predicates.empty())==a.valid ||
            (!a.terminal_predicates.empty())!=a.terminal) return 3;
@@ -186,6 +472,33 @@ class GraphDiagnosticsTests(unittest.TestCase):
                                 text=True, timeout=15, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
+
+    def test_same_gid_resolves_only_after_canonical_identity(self):
+        self.case('discovery_resolution')
+
+    def test_resolution_preserves_standstill_dwell(self):
+        self.case('discovery_resolution_before_dwell')
+
+    def test_only_full_sentinels_and_a_valid_gid_can_wait(self):
+        self.case('discovery_invalid_candidate')
+
+    def test_loss_replacement_or_conflict_faults_before_pin(self):
+        self.case('discovery_lost_or_conflicting_candidate')
+
+    def test_identity_loss_after_pin_faults_before_and_after_readiness(self):
+        self.case('discovery_loss_after_pin')
+
+    def test_original_deadline_excludes_exact_and_later_resolution(self):
+        self.case('discovery_deadlines')
+
+    def test_independent_lease_sensor_and_command_faults_stay_terminal(self):
+        self.case('discovery_independent_faults')
+
+    def test_provisional_gid_cannot_start_temporal_reconciliation(self):
+        self.case('discovery_clock_reconciliation')
+
+    def test_execute_retains_strict_decisions_for_unknown_and_known_readers(self):
+        self.case('discovery_execute_sentinels')
 
     def test_exact_legacy_decisions_across_27648_graph_snapshots(self):
         self.assertEqual(self.case('differential'), {'snapshots': 27648, 'status': 'UNCHANGED'})
@@ -350,12 +663,16 @@ class GraphDiagnosticsTests(unittest.TestCase):
         self.assertEqual(graph_loop.count('get_publishers_info_by_topic('), 2)
         self.assertEqual(graph_loop.count('get_subscriptions_info_by_topic('), 1)
         self.assertIn('assess_graph(execute, graph, own_gid)', graph_loop)
-        self.assertIn('run_id, monotonic(), execute, graph, assessment, own_gid', graph_loop)
-        record = graph_loop.index('evidence->event(commissioning::graph::diagnostic_json(')
-        terminal = graph_loop.index('guard->fault("UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS")')
+        self.assertIn('details_json(execute, graph, assessment, own_gid, &decision)', graph_loop)
+        self.assertIn('evidence->event(commissioning::graph::diagnostic_json(run_id, monotonic(), diagnostic))', graph_loop)
+        self.assertIn('const bool record_first = execute || decision.terminal;', graph_loop)
+        record = graph_loop.index('if (record_first) {record_endpoints();}')
+        terminal = graph_loop.index('guard->fault(decision.reason)')
         self.assertLess(record, terminal)
-        self.assertIn('diagnostic != prior_endpoint_diagnostic || assessment.terminal', graph_loop)
-        self.assertIn('guard->observe_graph(now, assessment.valid', graph_loop)
+        self.assertIn('diagnostic != prior_endpoint_diagnostic || decision.terminal', graph_loop)
+        observe = graph_loop.index('guard->observe_graph(now, decision.valid')
+        self.assertLess(terminal, observe)
+        self.assertLess(observe, graph_loop.index('if (!record_first) {record_endpoints();}'))
 
 
 if __name__ == '__main__':

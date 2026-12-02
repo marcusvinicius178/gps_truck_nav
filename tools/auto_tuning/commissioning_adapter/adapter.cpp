@@ -487,6 +487,8 @@ int main(int argc, char ** argv)
         }));
     }
     double next_graph = 0, next_heartbeat = 0;
+    commissioning::graph::PrepareDiscovery discovery;
+    const std::string empty_gid;
     std::string prior_graph, prior_state, prior_endpoint_diagnostic;
     unsigned long prior_sync_episodes = 0, prior_sync_recoveries = 0;
     heartbeat();
@@ -521,26 +523,40 @@ int main(int argc, char ** argv)
         }
         auto assessment_trace = trace_context.span(temporal::Origin::GRAPH_ASSESS);
         const auto assessment = commissioning::graph::assess_graph(execute, graph, own_gid);
-        const auto diagnostic = commissioning::graph::details_json(execute, graph, assessment, own_gid);
+        // A lookup may straddle the arming deadline. Assess a prepare candidate
+        // after the queries, then let the independent poll enforce the same deadline.
+        const bool before_deadline = execute || monotonic() < guard->arming_deadline();
+        const auto decision = discovery.observe(execute, guard->state == "ARMING",
+          guard->subscriber_gid, graph, assessment, before_deadline);
         assessment_trace.end();
-        if (diagnostic != prior_endpoint_diagnostic || assessment.terminal) {
-          evidence->event(commissioning::graph::diagnostic_json(
-            run_id, monotonic(), execute, graph, assessment, own_gid));
-          prior_endpoint_diagnostic = diagnostic;
-        }
-        if (assessment.terminal) {
+        auto record_endpoints = [&]() {
+            const auto diagnostic = commissioning::graph::details_json(execute, graph, assessment, own_gid, &decision);
+            if (diagnostic != prior_endpoint_diagnostic || decision.terminal) {
+              evidence->event(commissioning::graph::diagnostic_json(run_id, monotonic(), diagnostic));
+              prior_endpoint_diagnostic = diagnostic;
+            }
+          };
+        // Keep the existing evidence-before-fault/execute order. Apply a
+        // prepare observation before any potentially blocking diagnostic I/O.
+        const bool record_first = execute || decision.terminal;
+        if (record_first) {record_endpoints();}
+        if (decision.terminal) {
           auto guard_trace = trace_context.guard_call(temporal::Origin::GRAPH_FAULT);
-          guard->fault("UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS");
+          guard->fault(decision.reason);
         }
+        // Only endpoint diagnostics may carry the unvalidated prepare GID.
+        const auto & destination = (execute || decision.valid) ? assessment.destination : empty_gid;
+        const char * graph_reason = execute ? "COMMAND_GRAPH_COUNT_OR_IDENTITY" : decision.reason;
         auto graph_trace = trace_context.guard_call(temporal::Origin::GRAPH_OBSERVE);
         graph_trace.time(now);
-        guard->observe_graph(now, assessment.valid, assessment.source, assessment.actuator,
-          assessment.destination, "COMMAND_GRAPH_COUNT_OR_IDENTITY", assessment.source_pending);
+        guard->observe_graph(now, decision.valid, assessment.source, assessment.actuator,
+          destination, graph_reason, decision.source_pending);
         graph_trace.end();
-        const auto graph_record = "{\"event\":\"GRAPH\",\"valid\":" + std::string(assessment.valid ? "true" : "false") +
+        if (!record_first) {record_endpoints();}
+        const auto graph_record = "{\"event\":\"GRAPH\",\"valid\":" + std::string(decision.valid ? "true" : "false") +
           ",\"input_publishers\":" + std::to_string(inputs.size()) + ",\"output_publishers\":" + std::to_string(outputs.size()) +
           ",\"output_subscribers\":" + std::to_string(subscribers.size()) + ",\"input_gid\":" + quote(assessment.source) +
-          ",\"output_gid\":" + quote(assessment.actuator) + ",\"subscriber_gid\":" + quote(assessment.destination) + "}";
+          ",\"output_gid\":" + quote(assessment.actuator) + ",\"subscriber_gid\":" + quote(destination) + "}";
         if (graph_record != prior_graph) {evidence->event(graph_record); prior_graph = graph_record;}
         next_graph = now + 0.1;
       }
