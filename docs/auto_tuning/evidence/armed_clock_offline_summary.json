@@ -1,0 +1,139 @@
+{
+  "status": "OFFLINE_REGRESSIONS_PASS",
+  "base_commit": "dbc275f4b337f3147544eafc3b4da5a25c49cd91",
+  "host_evidence": {
+    "run_id": "d24fb09ab6eb47d2ba2cddd290a32a09",
+    "source_files_read_fully": [
+      "Eingefügter Text(20261127-231517).txt",
+      "Eingefügter Text(20261130-124150).txt"
+    ],
+    "source_kind": "preserved host text transcripts; not direct access to ipt-sim-01",
+    "image_id": "sha256:af3be2f9c131a62b0536fb5584dc9ba25a37fda3ddedf95f1c43522bae446d80",
+    "inputs_zero": 8,
+    "published_zero": 7,
+    "nonzero_published": 0,
+    "clock_s": 26.254041,
+    "sensor_stamp_s": 26.360697,
+    "next_observer_clock_s": 26.367363,
+    "adapter_fault_monotonic_s": 40372.54636435,
+    "observer_next_clock_receipt_monotonic_s": 40372.549618235,
+    "prior_arming_recoveries": 6
+  },
+  "causal_status": "PROVEN_STATE_DEPENDENT_RECONCILIATION_AND_COMMAND_CALLBACK_BYPASS; exact DDS vs callback timing remains unproven",
+  "tests": {
+    "command": "python3 -m unittest discover -s tests -v",
+    "count": 779,
+    "duration_s": 14.432,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "new_regressions": 37,
+    "real_cpp_guard_compiled_with_werror": true,
+    "real_stdin_pipe_shutdown_test": true,
+    "ros_initialized": false,
+    "docker_executed": false,
+    "operational_authorization_created": false,
+    "movement_executed": false
+  },
+  "runbook_bash_syntax_blocks": 3,
+  "preserved_files": [
+    {
+      "path": "tools/auto_tuning/commissioning_session.py",
+      "unchanged": true,
+      "sha256": "a227816d41e8e5d022fff97b8545fe2b7bb29a24ca28760fdb818db4d470a1fc"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_observer.py",
+      "unchanged": true,
+      "sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_supervision.py",
+      "unchanged": true,
+      "sha256": "a84330873cc36f7acb218f62a835e4672041d0b9c4d82ad1a1503c42710acc5c"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/graph_diagnostics.hpp",
+      "unchanged": true,
+      "sha256": "ab83757d12d5bc66ac7bf9d5f56ee1e170cc57b654373c9271ec3da441dfffee"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/lease_snapshot.hpp",
+      "unchanged": true,
+      "sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b"
+    },
+    {
+      "path": "tools/auto_tuning/desktop_display.py",
+      "unchanged": true,
+      "sha256": "cc848a341a349a9abb3ab2e51427dbebe8a94e58a9e70ff6345a44ea0264e287"
+    },
+    {
+      "path": "tools/auto_tuning/desktop_windows.py",
+      "unchanged": true,
+      "sha256": "2e7e01ff67012000f80ceee8e95ff668cdd0dde923ba828f2c30462f883e07c8"
+    },
+    {
+      "path": "tools/auto_tuning/local_phase_a.py",
+      "unchanged": true,
+      "sha256": "f4267283e33c2a6100aa8368418211e5d7fb0e443722166cfc82c6e108663657"
+    },
+    {
+      "path": "tools/auto_tuning/validate_image.sh",
+      "unchanged": true,
+      "sha256": "f69eae92644c2100835699289f17ce0f43d8712c2ad60b474696eedf53fb8b5c"
+    },
+    {
+      "path": "docker/auto_tuning/Dockerfile",
+      "unchanged": true,
+      "sha256": "639375fd6202586e57d0feebcd9bb2544bf81eeb4024439003842ab91ed652d8"
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/models/arocs_truck_candidate/model.sdf",
+      "unchanged": true,
+      "sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0"
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/urdf/arocs_truck_candidate.urdf",
+      "unchanged": true,
+      "sha256": "c2389b29b8e758a816b2a6b0990de8e3a9b2f293ed4c992008b42114b4bc6cc6"
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/worlds/ctvi_plant_candidate.world",
+      "unchanged": true,
+      "sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e"
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/navigation/candidate20kmh.yaml",
+      "unchanged": true,
+      "sha256": "5214257a2f19c215d9b590efcdd03349d48614ee2825f42e9f250d6f952b9179"
+    }
+  ],
+  "geometry_conversion_and_timed_validation_unchanged": true,
+  "all_existing_guard_limit_values_unchanged": true,
+  "arming_bound": {
+    "wall_seconds": 45.0,
+    "origin": "adapter construction",
+    "reset_on_start": false,
+    "reset_on_recovery": false,
+    "change": "existing startup bound now enforced on every ARMING path"
+  },
+  "fail_closed_contract": {
+    "reconciliation_only_before_nonzero_output": true,
+    "no_publication_while_unqualified": true,
+    "nonzero_input_while_unqualified_is_terminal": true,
+    "fresh_standstill_and_authorized_zero_required": true,
+    "watchdogs_and_graph_strict_after_first_arming": true,
+    "post_nonzero_disarm_cannot_restart": true,
+    "fault_cannot_rearm": true
+  },
+  "remaining_validation": [
+    "full ROS Iron wrapper build in new image",
+    "matching candidate20kmh probe",
+    "normal desktop preparation with R1 telemetry completion",
+    "adapter and session containment proofs on same new image",
+    "real ARMED/zero transport remains for separately authorized future validation"
+  ],
+  "no_previous_image_approval_reused": true,
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "status": "OFFLINE_TESTS_PASSED",
+  "base_commit": "7f4eecf0ce5b8990857ffccf67b8dfce69764c7f",
+  "command": "python3 -m unittest discover -s tests -v",
+  "tests_passed": 801,
+  "new_test_methods": 22,
+  "duration_s": 14.276,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "test_log": "docs/auto_tuning/evidence/normal_completion_unit_tests.log",
+  "test_log_sha256": "23f7972901292e71d5a120f5da6ded69c18f953c2d8acb62b55fe91b0eb246b2",
+  "source_sha256": {
+    "tests/test_commissioning_desktop_execute.py": "5fffc6c656548f2b174ac8baf88d1926056e7a06b5877bba901a1a98b03362ff",
+    "tests/test_commissioning_finalization.py": "86d7c3478be88f8e29a48f8f2200e103a9603fe3d65a774b3beef96296d05db2",
+    "tests/test_commissioning_host.py": "dda1b89c471de04073f8ec3d9639e4383f464418209cb2c377bd4030e720668a",
+    "tests/test_commissioning_r1_evidence.py": "5e1043567efd0698134229e3dc75eead686a076758085acfebf68939cf86ec5f",
+    "tools/auto_tuning/check_r1_evidence.py": "40822df9f2101194157bc0b8ede1e57269651215e971d987394d6456aa31e2fd",
+    "tools/auto_tuning/commissioning.py": "c0163b3e310e4b25968d14dc99ecb889acc78712cb49285fd8eccbca30471061",
+    "tools/auto_tuning/commissioning_session.py": "31bd09e3fbd527876fb0189b3462517d03f8d19e4f0dd86dec696de15215f77f",
+    "tools/auto_tuning/commissioning_supervision.py": "9412df31b88f00b3d7e2626fcbe84f6eecd5a91e4b01b9ba1c0e8ec5dc6deee1",
+    "tests/test_commissioning_deadlines.py": "7a9bf0f8c231c35e1545e0deca723c165331594f78ef9037bd6053d3fe20b20c"
+  },
+  "unchanged_from_base": [
+    "tools/auto_tuning/commissioning_adapter",
+    "tools/auto_tuning/commissioning_source.py",
+    "tools/auto_tuning/commissioning_observer.py",
+    "config/auto_tuning"
+  ],
+  "normal_preparation_target_s": 175,
+  "hard_wall_limit_s": 180,
+  "observer_flush_limit_s": 2,
+  "real_host_validation": "PENDING_EXPLICIT_READ_ONLY_AUTHORIZATION",
+  "ros_or_docker_started": false,
+  "operational_authorization_created": false,
+  "motion_executed": false,
+  "previous_failed_run_id": "0fba8fd740c4485da0ec7eaf1bb7095b",
+  "previous_failed_run_reclassified": false,
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}

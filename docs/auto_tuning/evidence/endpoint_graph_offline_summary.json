@@ -1,0 +1,118 @@
+{
+  "status": "OFFLINE_REGRESSIONS_PASS",
+  "base_commit": "9c9f3c41b9668c6ac1c20371dd9c5f46839f820b",
+  "cause_status": "PENDING_RUNTIME_ENDPOINT_IDENTITY",
+  "causal_constraint": "prepare counts 0/0/1 plus UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS restrict the immediate rejection to the output subscriber qualified node name or ROS type; actual metadata not yet observed",
+  "host_reported_evidence": {
+    "root": "/home/marcus/nav2-first-dynamic.VlgspLY8/",
+    "image_id": "sha256:fa5c0c70eae69f6e8dcc6d1730ca03469e1af6e77ef59e1c8746421eedb9847b",
+    "xvfb": "R1_READ_ONLY_VALIDATED",
+    "desktop": "ADAPTER_FAULT: UNEXPECTED_OR_MULTIPLE_COMMAND_ENDPOINTS",
+    "directly_read_by_this_work": false
+  },
+  "tests": {
+    "command": "python3 -m unittest discover -s tests -v",
+    "total": 742,
+    "duration_s": 13.099,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "endpoint_regressions": 18,
+    "differential_snapshots": 27648,
+    "real_cpp_helper_compiled": true,
+    "compiler_flags": [
+      "-std=c++17",
+      "-Wall",
+      "-Wextra",
+      "-Wpedantic",
+      "-Werror"
+    ],
+    "log": "endpoint_graph_unit_tests.log"
+  },
+  "runbook_syntax": {
+    "bash_blocks": 6,
+    "python_heredocs": 2,
+    "status": "PASS"
+  },
+  "tracked_existing_files_changed": [
+    "tools/auto_tuning/commissioning_adapter/adapter.cpp"
+  ],
+  "protected_files": [
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/guard.hpp",
+      "unchanged": true,
+      "sha256": "3cfce1c6c3d911acb72544681f2c57d283ef6bbedcfa19193eca937c4992d520"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/self_test.hpp",
+      "unchanged": true,
+      "sha256": "4f4074883b5b609b471f43dab69c6a83460ab1589800744eae509656b5ebc002"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/lease_snapshot.hpp",
+      "unchanged": true,
+      "sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/CMakeLists.txt",
+      "unchanged": true,
+      "sha256": "38fca87d2e69d26f3ee40cd1647e5182c63b7faa10d02d065f9fd76f19069478"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning.py",
+      "unchanged": true,
+      "sha256": "817551ad9978e6dfde1b3b22002ba8b90cd98b8358d533c9145a99dc25baa59c"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_session.py",
+      "unchanged": true,
+      "sha256": "a227816d41e8e5d022fff97b8545fe2b7bb29a24ca28760fdb818db4d470a1fc"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_observer.py",
+      "unchanged": true,
+      "sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_source.py",
+      "unchanged": true,
+      "sha256": "487827cd9ab17c9db6fab738e53b8facae2c974e3916f46aeafa32a7bc99cf47"
+    },
+    {
+      "path": "tools/auto_tuning/desktop_display.py",
+      "unchanged": true,
+      "sha256": "cc848a341a349a9abb3ab2e51427dbebe8a94e58a9e70ff6345a44ea0264e287"
+    },
+    {
+      "path": "tools/auto_tuning/desktop_windows.py",
+      "unchanged": true,
+      "sha256": "2e7e01ff67012000f80ceee8e95ff668cdd0dde923ba828f2c30462f883e07c8"
+    }
+  ],
+  "all_other_existing_tracked_files_unchanged": true,
+  "runtime_changes": [
+    "tools/auto_tuning/commissioning_adapter/adapter.cpp",
+    "tools/auto_tuning/commissioning_adapter/graph_diagnostics.hpp"
+  ],
+  "contract_preserved": [
+    "same three graph query results",
+    "same immediate terminal predicates",
+    "same cardinality, identity and type validation",
+    "same own publisher GID validation and session pinning",
+    "prepare creates no actuation publisher",
+    "watchdogs, independent containment, authority, limits, R1 and X11 unchanged"
+  ],
+  "not_executed": [
+    "full ROS 2 Iron adapter build",
+    "Docker build/probe",
+    "live desktop preparation",
+    "operational authorization creation",
+    "commissioning.py execute",
+    "motion"
+  ],
+  "required_next_host_step": "new image build with cache, matching probe, exactly one desktop prepare --fault-drill none diagnostic collection",
+  "new_image_approved_for_motion": false,
+  "future_proofs": "Revalidate normal R1 and both containment mechanisms on the selected new image and required GUI mode before any future authorization. Older image evidence is not approval for this image.",
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}

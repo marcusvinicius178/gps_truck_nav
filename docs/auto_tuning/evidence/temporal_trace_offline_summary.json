@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "base_commit": "094b6b4e8ddf197a9e4035e94af28d44228901b0",
+  "scope": "PREPARE_ONLY_BOUNDED_DIAGNOSTIC_TRACE",
+  "test_command": "python3 -m unittest discover -s tests -v",
+  "python": "3.12.14",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "tests": 1016,
+  "existing_tests_preserved": 890,
+  "new_tests": 126,
+  "new_test_counts": {
+    "backend": 22,
+    "guard_bridge": 19,
+    "decoder": 30,
+    "runtime_identity": 34,
+    "activation": 15,
+    "typed_wrapper": 6
+  },
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "logs": [
+    {
+      "path": "docs/auto_tuning/evidence/temporal_trace_pre_review_tests.log",
+      "sha256": "acdcff56ec4227a93725666f8f78d22d064041cc257c58b8fddbe21b69bb5d7f",
+      "tests": 1012,
+      "seconds": 21.489,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "path": "docs/auto_tuning/evidence/temporal_trace_unit_tests.log",
+      "sha256": "b189949da493b3172221651584fa34a02fb00d9eb7915802994d586adebdce43",
+      "tests": 1016,
+      "seconds": 22.823,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "independent_review": "APPROVED_DIAGNOSTIC_IMPLEMENTATION_WITH_RUNTIME_QUALIFICATION_PENDING",
+  "preexisting_tracked_file_count": 354,
+  "preexisting_modified_files": [
+    "docs/auto_tuning/clock_cadence_reference_followup.md",
+    "docs/auto_tuning/read_only_temporal_instrumentation_plan.md",
+    "tools/auto_tuning/commissioning.py",
+    "tools/auto_tuning/commissioning_adapter/CMakeLists.txt",
+    "tools/auto_tuning/commissioning_adapter/adapter.cpp",
+    "tools/auto_tuning/commissioning_session.py"
+  ],
+  "all_preexisting_test_files_unchanged": true,
+  "protected_runtime_hashes": [
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/guard.hpp",
+      "base_sha256": "139efc049dbd9708636b7157011496fde45f788e44ed1353f49cedcfb9a1caed",
+      "working_sha256": "139efc049dbd9708636b7157011496fde45f788e44ed1353f49cedcfb9a1caed",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/lease_snapshot.hpp",
+      "base_sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b",
+      "working_sha256": "6e4bfba01165749206a208fd5fdd2bb384fb99111fffc7d7f959bc71ec24577b",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/graph_diagnostics.hpp",
+      "base_sha256": "ab83757d12d5bc66ac7bf9d5f56ee1e170cc57b654373c9271ec3da441dfffee",
+      "working_sha256": "ab83757d12d5bc66ac7bf9d5f56ee1e170cc57b654373c9271ec3da441dfffee",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_source.py",
+      "base_sha256": "34f26a13a1bfafb3dd21f14aa4c2897aa9ca7b67e002dff66f79e77988cf24a2",
+      "working_sha256": "34f26a13a1bfafb3dd21f14aa4c2897aa9ca7b67e002dff66f79e77988cf24a2",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_supervision.py",
+      "base_sha256": "9412df31b88f00b3d7e2626fcbe84f6eecd5a91e4b01b9ba1c0e8ec5dc6deee1",
+      "working_sha256": "9412df31b88f00b3d7e2626fcbe84f6eecd5a91e4b01b9ba1c0e8ec5dc6deee1",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_observer.py",
+      "base_sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a",
+      "working_sha256": "e7f508b82ed26db97ac343594357b344a4c1cd3d4a742e19b6678b87c7eec02a",
+      "byte_identical": true
+    },
+    {
+      "path": "tools/auto_tuning/check_r1_evidence.py",
+      "base_sha256": "40822df9f2101194157bc0b8ede1e57269651215e971d987394d6456aa31e2fd",
+      "working_sha256": "40822df9f2101194157bc0b8ede1e57269651215e971d987394d6456aa31e2fd",
+      "byte_identical": true
+    },
+    {
+      "path": "docker/auto_tuning/Dockerfile",
+      "base_sha256": "639375fd6202586e57d0feebcd9bb2544bf81eeb4024439003842ab91ed652d8",
+      "working_sha256": "639375fd6202586e57d0feebcd9bb2544bf81eeb4024439003842ab91ed652d8",
+      "byte_identical": true
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/models/arocs_truck_candidate/model.sdf",
+      "base_sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0",
+      "working_sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0",
+      "byte_identical": true
+    },
+    {
+      "path": "config/auto_tuning/plant_candidate/worlds/ctvi_plant_candidate.world",
+      "base_sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e",
+      "working_sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e",
+      "byte_identical": true
+    }
+  ],
+  "artifact_hashes": [
+    {
+      "path": "docs/auto_tuning/clock_cadence_reference_followup.md",
+      "sha256": "d9d05a8907419dc82994261a5db40b462380bd2e98922dace3f6b8b8dddb18a2"
+    },
+    {
+      "path": "docs/auto_tuning/evidence/temporal_trace_cost.json",
+      "sha256": "94eb03db0fdb85b2e6019af4d1845a95b2f10a0a97d33b576298e5a2d7609b75"
+    },
+    {
+      "path": "docs/auto_tuning/read_only_temporal_instrumentation_plan.md",
+      "sha256": "0a61eeb7da48ea887721e8f4a1eb932765fdd161288c73708c58ae9a3807aeef"
+    },
+    {
+      "path": "docs/auto_tuning/temporal_trace_implementation.md",
+      "sha256": "ce8d5df6831ed8ba09843b19a083ffff276fb0e0cabb41d79a14b08c7cf5abff"
+    },
+    {
+      "path": "docs/auto_tuning/temporal_trace_readonly_runbook.md",
+      "sha256": "6dd9ec0e9866c1da5fcb8305beb0f48033b8608b3207d5d8dad6171239a0cfde"
+    },
+    {
+      "path": "tests/test_temporal_runtime_identity.py",
+      "sha256": "9c986c9e95a22df4b3d0523668f65695eb8043c67139faca66543eb5fdfac8ad"
+    },
+    {
+      "path": "tests/test_temporal_trace_activation.py",
+      "sha256": "906c3afad1260d7123e40e83a6b8ea7771aa0e686ef49aedb06d7a3ff1578836"
+    },
+    {
+      "path": "tests/test_temporal_trace_adapter.py",
+      "sha256": "6c62e7441c8869cba6edb462722b4fad64d635383d15f25498c041c9a1d2fc1d"
+    },
+    {
+      "path": "tests/test_temporal_trace_analysis.py",
+      "sha256": "6c7e7ea72be7a3b41ac7a6dc67c3be00772e9b2fa3bee89c1cb18e42cd59c8ab"
+    },
+    {
+      "path": "tests/test_temporal_trace_backend.py",
+      "sha256": "35462807fa3a86956117452b1d563f73450b90e1f73cea771dc1653695e80394"
+    },
+    {
+      "path": "tests/test_temporal_trace_guard.py",
+      "sha256": "6cc471ecf367ac2327c033ef771fe19c360115b3d98fb10a8e951f3917f02fa8"
+    },
+    {
+      "path": "tools/auto_tuning/analyze_temporal_trace.py",
+      "sha256": "bc83cccc35668047d79c16150947636825a9f6db2f528879884c8139cc06904c"
+    },
+    {
+      "path": "tools/auto_tuning/collect_temporal_runtime_identity.py",
+      "sha256": "a44a1734711bc4dc17bfe152d1d16c6f9fcbbdf512ef4670982aa891ae5423b1"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning.py",
+      "sha256": "32ea3f9f947e7bbe21672598c88393150b99ccfedbcdbcff4ff2497e67630a0b"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/CMakeLists.txt",
+      "sha256": "dc40f14d22e8c212ffd60655736f0a71cd99e891af9a097695f5fd75dc9f7a8b"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/adapter.cpp",
+      "sha256": "5b4e05d3d3bcf5b0df1959024e3ae42441cdde435c58d874a4e147e7008812e5"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/temporal_trace.hpp",
+      "sha256": "65a3b683d9a6dbaa583996ce35e9148dc7097ff1ee858f677edbcd3a3b4a8d6f"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_adapter/temporal_trace_guard.hpp",
+      "sha256": "c30080ad17cbe3c366d742f6ffa726744bec9ed893fbb4161449c25bf600f0a7"
+    },
+    {
+      "path": "tools/auto_tuning/commissioning_session.py",
+      "sha256": "318ee6f4ae2215605abe780835f63428c867d1ad8ea67eee823adfcab20c09a0"
+    }
+  ],
+  "trace_configuration": {
+    "default_enabled": false,
+    "allowed_mode": "prepare",
+    "capacity_records": 8192,
+    "native_record_bytes_measured": 488,
+    "preallocated_ring_record_bytes": 3997696,
+    "wire_header_bytes": 512,
+    "wire_record_bytes": 768,
+    "file_cap_bytes": 268435456,
+    "writer_join_or_flush_wait": false,
+    "guard_input_modification": false,
+    "first_fault_scope": "FIRST_WRAPPER_OBSERVATION_AFTER_GUARD_CALL_NOT_EXACT_INTERNAL_LATCH"
+  },
+  "cost_evidence": {
+    "path": "docs/auto_tuning/evidence/temporal_trace_cost.json",
+    "sha256": "94eb03db0fdb85b2e6019af4d1845a95b2f10a0a97d33b576298e5a2d7609b75",
+    "scope": "SYNTHETIC_PRODUCER_COST_NOT_ROS_NOT_HOST_WCET",
+    "measurement": {
+      "samples_per_mode": 1000,
+      "disabled_median_ns": 30,
+      "disabled_p99_ns": 60,
+      "disabled_max_ns": 400,
+      "accepted_median_ns": 391,
+      "accepted_p99_ns": 551,
+      "accepted_max_ns": 23986,
+      "full_median_ns": 321,
+      "full_p99_ns": 621,
+      "full_max_ns": 263210,
+      "record_size_bytes": 488,
+      "ring_preallocated_record_bytes": 3997696,
+      "wire_record_bytes": 768,
+      "capture_calls_per_sample": 4,
+      "scope": "SYNTHETIC_REAL_QUEUE_PAUSED_WORKER_NOT_HOST_WCET_OR_WRITER_CPU"
+    },
+    "host_wcet_established": false,
+    "active_writer_cpu_measured": false
+  },
+  "validation": {
+    "python_compile": "PASS",
+    "runbook_bash_syntax_blocks": 8,
+    "runbook_python_heredoc_ast_checks": 4,
+    "runbook_blocks_executed": false,
+    "git_diff_check": "PASS",
+    "actual_adapter_source_compiled_against_local_typed_ros_stubs": true,
+    "wrapper_warnings_treated_as_errors": true,
+    "ros_iron_wrapper_compiled": false,
+    "ros_or_gazebo_operated": false,
+    "image_built_or_probed": false,
+    "host_access_claimed": false,
+    "operational_authorization_created": false,
+    "motion_executed": false,
+    "cost_reproduction_bash_syntax_blocks": 1,
+    "cost_reproduction_python_ast_checks": 1
+  },
+  "residual_risks": [
+    "Actual ROS Iron ABI/build, runtime metadata support and host timing remain unverified.",
+    "Tracing changes scheduling cost even though identical inputs/times preserve guard decisions.",
+    "Writer CPU/cache/filesystem interference is not measured by the paused-writer producer benchmark.",
+    "SIGKILL or fatal OS signal may lose first-fault or queued records; missing footer means total loss unknown.",
+    "CLEAN_CLOSE is stream/footer completion, not fsync durability or proven close(2) success.",
+    "RMW metadata domains/support may remain insufficient to uniquely separate producer, DDS and executor.",
+    "Mapped file identity does not establish executed code or the selected Gazebo RMW.",
+    "Finite storage intentionally drops records when full; incomplete data cannot qualify instrumentation."
+  ],
+  "dynamic_validation_complete": false,
+  "mission_ready": false,
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}

@@ -1,0 +1,749 @@
+{
+  "audit_script_sha256": "80d5c629b5d09591ed9065ce7dbf5dd3b3e8dc2cf5a7053a777e778944274ec3",
+  "cadence": {
+    "clock": {
+      "callback_or_source_monotonic": {
+        "advancing_intervals": 223,
+        "first_s": 27499.321517793,
+        "interval_s": {
+          "count": 223,
+          "max": 0.15510537600130192,
+          "mean": 0.10251494459193168,
+          "median": 0.10135755000010249,
+          "min": 0.0974392349999107,
+          "p05": 0.09999956309948174,
+          "p95": 0.1039346692014078
+        },
+        "last_s": 27522.182350437,
+        "rate_hz": 9.754675320564957,
+        "regressions": 0,
+        "samples": 224,
+        "span_s": 22.860832644000766,
+        "zero_intervals": 0
+      },
+      "distinct_stamp_count": 224,
+      "distinct_stamp_rate_hz": 9.837772484791486,
+      "endpoint_sim_to_monotonic_ratio": 0.9915532541177393,
+      "missing_sim_stamps": 0,
+      "records": 224,
+      "simulation": {
+        "advancing_intervals": 223,
+        "first_s": 0.083325,
+        "interval_s": {
+          "count": 223,
+          "max": 0.18331500000000034,
+          "mean": 0.10164902690582961,
+          "median": 0.10332299999999961,
+          "min": 0.053328000000000486,
+          "p05": 0.07665899999999937,
+          "p95": 0.11998799999999932
+        },
+        "last_s": 22.751058,
+        "rate_hz": 9.837772484791486,
+        "regressions": 0,
+        "samples": 224,
+        "span_s": 22.667733000000002,
+        "zero_intervals": 0
+      }
+    },
+    "joint_states": {
+      "callback_or_source_monotonic": {
+        "advancing_intervals": 619,
+        "first_s": 27499.275109966,
+        "interval_s": {
+          "count": 619,
+          "max": 0.0819421499982127,
+          "mean": 0.03699766776251618,
+          "median": 0.03564729200297734,
+          "min": 0.012753807000990491,
+          "p05": 0.02888731310122239,
+          "p95": 0.06137551890024043
+        },
+        "last_s": 27522.176666311,
+        "rate_hz": 27.02873074105336,
+        "regressions": 0,
+        "samples": 620,
+        "span_s": 22.901556344997516,
+        "zero_intervals": 0
+      },
+      "distinct_stamp_count": 620,
+      "distinct_stamp_rate_hz": 27.275454818209095,
+      "endpoint_sim_to_monotonic_ratio": 0.9909543551592392,
+      "missing_sim_stamps": 0,
+      "records": 620,
+      "simulation": {
+        "advancing_intervals": 619,
+        "first_s": 0.036663,
+        "interval_s": {
+          "count": 619,
+          "max": 0.03666300000000078,
+          "mean": 0.036663,
+          "median": 0.036663,
+          "min": 0.036662999999997226,
+          "p05": 0.036662999999997226,
+          "p95": 0.03666300000000078
+        },
+        "last_s": 22.73106,
+        "rate_hz": 27.275454818209095,
+        "regressions": 0,
+        "samples": 620,
+        "span_s": 22.694397,
+        "zero_intervals": 0
+      }
+    },
+    "odometry": {
+      "callback_or_source_monotonic": {
+        "advancing_intervals": 619,
+        "first_s": 27499.274589668,
+        "interval_s": {
+          "count": 619,
+          "max": 0.08206767999945441,
+          "mean": 0.036980982888529454,
+          "median": 0.03553120300057344,
+          "min": 0.012461119000363396,
+          "p05": 0.028985788001591573,
+          "p95": 0.06126739380197251
+        },
+        "last_s": 27522.165818076,
+        "rate_hz": 27.04092541332032,
+        "regressions": 0,
+        "samples": 620,
+        "span_s": 22.891228407999733,
+        "zero_intervals": 0
+      },
+      "distinct_stamp_count": 620,
+      "distinct_stamp_rate_hz": 27.275454818209095,
+      "endpoint_sim_to_monotonic_ratio": 0.9914014484285628,
+      "missing_sim_stamps": 0,
+      "records": 620,
+      "simulation": {
+        "advancing_intervals": 619,
+        "first_s": 0.036663,
+        "interval_s": {
+          "count": 619,
+          "max": 0.03666300000000078,
+          "mean": 0.036663,
+          "median": 0.036663,
+          "min": 0.036662999999997226,
+          "p05": 0.036662999999997226,
+          "p95": 0.03666300000000078
+        },
+        "last_s": 22.73106,
+        "rate_hz": 27.275454818209095,
+        "regressions": 0,
+        "samples": 620,
+        "span_s": 22.694397,
+        "zero_intervals": 0
+      }
+    },
+    "stamped_reference": {
+      "callback_or_source_monotonic": {
+        "advancing_intervals": 19,
+        "first_s": 27521.077405764,
+        "interval_s": {
+          "count": 19,
+          "max": 0.08701639900027658,
+          "mean": 0.05602481589468018,
+          "median": 0.053186438999546226,
+          "min": 0.04805740000301739,
+          "p05": 0.05062015809999139,
+          "p95": 0.06409091049790726
+        },
+        "last_s": 27522.141877266,
+        "rate_hz": 17.849233130544828,
+        "regressions": 0,
+        "samples": 20,
+        "span_s": 1.0644715019989235,
+        "zero_intervals": 0
+      },
+      "distinct_stamp_count": 11,
+      "distinct_stamp_rate_hz": 10.417708437510438,
+      "endpoint_sim_to_monotonic_ratio": 0.9017658041548667,
+      "missing_sim_stamps": 0,
+      "records": 20,
+      "simulation": {
+        "advancing_intervals": 10,
+        "first_s": 21.657834,
+        "interval_s": {
+          "count": 19,
+          "max": 0.11332200000000014,
+          "mean": 0.05052126315789464,
+          "median": 0.08332499999999854,
+          "min": 0.0,
+          "p05": 0.0,
+          "p95": 0.11332200000000014
+        },
+        "last_s": 22.617738,
+        "rate_hz": 19.793646031269834,
+        "regressions": 0,
+        "samples": 20,
+        "span_s": 0.9599039999999981,
+        "zero_intervals": 9
+      }
+    }
+  },
+  "commands": {
+    "adapter_effective_nonzero_records": 11,
+    "adapter_published_records": 17,
+    "adapter_received_records": 32,
+    "first_effective_monotonic_s": 27521.560517339,
+    "last_effective_monotonic_s": 27522.148661527,
+    "source_nonzero_records": 13,
+    "source_records": 32
+  },
+  "containment_record": {
+    "authorization_revoked": true,
+    "container_identity_matches_manifest": true,
+    "credentials_removed": true,
+    "display_access_status": "DESKTOP_ACCESS_REVOKED",
+    "independently_reexecuted": false,
+    "pid": 0,
+    "running": false,
+    "status": "OWNED_SIMULATOR_TERMINATED"
+  },
+  "controlled_movement_demonstrated": false,
+  "dynamic_validation_complete": false,
+  "effective_runtime_rmw": "NOT_ESTABLISHED_BY_PACKAGE_INSTALLATION",
+  "formulas": {
+    "distinct_stamp_rate_hz": "(number of distinct simulation stamps - 1) / simulation-stamp span",
+    "future_mismatch": "round(sensor_stamp_s * 1e9) - round(last_logged_clock_s * 1e9) > 100000000",
+    "interval_quantiles": "Linear interpolation at rank (N - 1) * p after sorting intervals",
+    "pre_effective": "observer sensor callback monotonic_s < first adapter effective command monotonic_s",
+    "sample_rate_hz": "(N - 1) / (last_time - first_time), including duplicate-stamp messages"
+  },
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED",
+  "identity": {
+    "analysis_commit": "d57844febbcc0456e257f44a1e347a00e4722e2f",
+    "image_id": "sha256:e00005d06d746bbc9ca0c3b355cf3877fbe1edc6a7d4a175abcbd8790051b359",
+    "image_identity_files_compared": 5,
+    "model_identity_records_compared": 4,
+    "model_sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0",
+    "operational_commit": "b687d18587f7382eb7f4fdf77f254f371f6144a4",
+    "source_identity_files_compared": 4,
+    "source_manifests_identical": true
+  },
+  "installed_packages": {
+    "gazebo": "11.10.2+dfsg-1",
+    "ros-iron-gazebo-ros": "3.7.0-3jammy.20241114.231041",
+    "ros-iron-rclcpp": "21.0.8-1jammy.20241114.221434",
+    "ros-iron-rmw-fastrtps-cpp": "7.1.4-1jammy.20241114.210518"
+  },
+  "inventory": {
+    "file_count": 33,
+    "files": [
+      {
+        "bytes": 236,
+        "file": "analysis/analyzer_console.log",
+        "format": "UTF8_TEXT",
+        "lines": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "aad058904996cd094bbc739d990491728bc778607fd01cfcd26f775e72129b86"
+      },
+      {
+        "bytes": 41,
+        "file": "analysis/checkout_commit.txt",
+        "format": "UTF8_TEXT",
+        "lines": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "d112bfe0d85f71cf3ef3ea7e529ef5f4d701bb60038955402bdd91326eb84470"
+      },
+      {
+        "bytes": 5054,
+        "file": "analysis/evidence_inventory.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "d31ab602078b9ce0dceb4d05eb71b0622a23ea00d0ffe7048d1b45e862b3e45f"
+      },
+      {
+        "bytes": 7006,
+        "file": "analysis/temporal_analysis.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "8dd85a80864dd65a9cae0cedd24f455768e4927e371667f5668eed348bddb3c5"
+      },
+      {
+        "bytes": 71,
+        "file": "build/image_id.txt",
+        "format": "UTF8_TEXT",
+        "lines": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "3e61e0c0645625d26c97f8f2028382cbf421552203696caaa85ec44501074329"
+      },
+      {
+        "bytes": 3441,
+        "file": "build/image_inspect.json",
+        "format": "JSON",
+        "records": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "14adfa45b3cdfcf69be3e75f9a18c316fd73eefe81ab00cfffc8195201bd57f1"
+      },
+      {
+        "bytes": 74576,
+        "file": "build/installed-packages.tsv",
+        "format": "UTF8_TEXT",
+        "lines": 1858,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "a56608773294f53d58acd7e5e3e892e7ef556ca171b79b345be7cb6acd26fc10"
+      },
+      {
+        "bytes": 17735,
+        "file": "build/source_manifest.json",
+        "format": "JSON",
+        "records": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "e6f6e9dded80d0976e8420c46827f11eea91e31a4874ecb52bdc5bed26db81f7"
+      },
+      {
+        "bytes": 94047,
+        "file": "build/status.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "INDEPENDENT_BUILD_RUN",
+        "sha256": "e01b9f26caa53554579628fd4737d46bc9264ec5ff3ece86204b1764f1543e88"
+      },
+      {
+        "bytes": 66824,
+        "file": "trial/adapter/adapter_events.jsonl",
+        "format": "JSONL",
+        "identity_bound_records": 36,
+        "records": 69,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "fdd2f36684a18d8ff26f77a1d1f238855c5765fca19ea9f2ecb8720881ddbe98"
+      },
+      {
+        "bytes": 1674,
+        "file": "trial/adapter/adapter_heartbeat.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "bd6458bb5d43f1d02c2b09e4247badce73a7422a8a2455d98cbcb189aa34fc49"
+      },
+      {
+        "bytes": 300,
+        "file": "trial/adapter.log",
+        "format": "UTF8_TEXT",
+        "lines": 2,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "b1281c2fe66a6139b9a97c1bfac97147ec044c6e68c6ef3812eaccc0821b4497"
+      },
+      {
+        "bytes": 684,
+        "file": "trial/adapter_parameters.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "da5eae3dd3285843cbfd5b2169d3ebe859369656174c1e53ceb341f557771810"
+      },
+      {
+        "bytes": 36602,
+        "file": "trial/bringup.log",
+        "format": "UTF8_TEXT",
+        "lines": 291,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "f29fdc3743ed7d5d7f5c17781d8e7f69f0649344b9c7f34c5df8658674e1e8f7"
+      },
+      {
+        "bytes": 22123,
+        "file": "trial/commissioning_report.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "8e0706a731bae3db78d3cc2f450c6f9c21fbf1891f222c82249e3f2204a1bb56"
+      },
+      {
+        "bytes": 223,
+        "file": "trial/containment.json",
+        "format": "JSON",
+        "records": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "28eb95ab0c13eba8b913647bad06a7f9da36c1b3e13f0885b15ef6f24bc8dbcc"
+      },
+      {
+        "bytes": 181,
+        "file": "trial/display_cleanup.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "71be8bebf698acd5247dc6308239149efe93c06539dbebb159a95ca31a8c57d9"
+      },
+      {
+        "bytes": 244,
+        "file": "trial/guard_fault.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "009185054dc00d99f79d0cb5331ace6a08a4de60cffb3acfbb75f91fe9d5a9a5"
+      },
+      {
+        "bytes": 2330,
+        "file": "trial/guard_heartbeat.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "86413e301baf1c9782ad99fa5bf17d7a575f903e7316b22d7f369c107a68fd59"
+      },
+      {
+        "bytes": 21050,
+        "file": "trial/manifest.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "c58b1939192bb3d0f5adc76d4573a4315195619ebf1efa669a3cc1dad44572e4"
+      },
+      {
+        "bytes": 1685,
+        "elements": 28,
+        "file": "trial/observation_world.world",
+        "format": "XML",
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "cca4d6c8c12aa25590ebe1d52507cb0b4ea469066269e21a6ebf2d0e221943f4"
+      },
+      {
+        "bytes": 710,
+        "file": "trial/observer/observer_heartbeat.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "1cd37c6fe399afb61b26b23e41aed72e7292425a562faaf2820a92bf75ce0f3b"
+      },
+      {
+        "bytes": 1257653,
+        "file": "trial/observer/telemetry_raw.jsonl",
+        "format": "JSONL",
+        "identity_bound_records": 1504,
+        "records": 1504,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "7d838bd86946b20c1c1f5072d00fc67b91a9dcdaee5d5ff8e2f8ce59a28e308d"
+      },
+      {
+        "bytes": 1938,
+        "file": "trial/observer/telemetry_summary.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "e807d3f047d275e994a8064ce31b4f4c20b50c11601117006903d66b54039072"
+      },
+      {
+        "bytes": 828725,
+        "file": "trial/observer/telemetry_synchronized.jsonl",
+        "format": "JSONL",
+        "identity_bound_records": 620,
+        "records": 620,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "d529542f564b534bfcc6495e52b7cc0b6a6bd79142cddcfdfab2fd7dae2eaa1b"
+      },
+      {
+        "bytes": 300,
+        "file": "trial/observer.log",
+        "format": "UTF8_TEXT",
+        "lines": 2,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "2b7886b48d24e0ad76184e4bcb613915c87e7b7405ea39346e6900f6a0f91657"
+      },
+      {
+        "bytes": 3351,
+        "file": "trial/presentation_manifest.json",
+        "format": "JSON",
+        "records": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "78884018af0b4b013dc655d88347d24d166c29be21eafb99804a1cc679dcf42b"
+      },
+      {
+        "bytes": 2971,
+        "file": "trial/protocol.json",
+        "format": "JSON",
+        "records": 1,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "7451b38032eff068d5f8d86e1d0001d6adec2184e5504fd2888ed5721b8f7b2f"
+      },
+      {
+        "bytes": 930,
+        "file": "trial/runtime_status.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "92f4525f03cdca08230513f6aa884625038c767b20b675398830ac08d89bd5e6"
+      },
+      {
+        "bytes": 2392,
+        "file": "trial/session_commands.jsonl",
+        "format": "JSONL",
+        "records": 6,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "ad9db188e79e9dd5d3421e64d02d8cbb1652ff69006685a5bec6c0c93a68278c"
+      },
+      {
+        "bytes": 12192,
+        "file": "trial/source/source_commands.jsonl",
+        "format": "JSONL",
+        "identity_bound_records": 32,
+        "records": 32,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "1cc98354f330ce1c0879644b1ee8bdb35de62b7e17ed6c8934977e8f16a87b26"
+      },
+      {
+        "bytes": 387,
+        "file": "trial/source/source_heartbeat.json",
+        "format": "JSON",
+        "identity_bound_records": 1,
+        "records": 1,
+        "run_identity": "TRIAL_MATCH",
+        "sha256": "037441f2c88b7d96af39abe82c41dce39444910aed963a6117ac2903ee1c3d40"
+      },
+      {
+        "bytes": 300,
+        "file": "trial/source.log",
+        "format": "UTF8_TEXT",
+        "lines": 2,
+        "run_identity": "NO_TOP_LEVEL_RUN_ID",
+        "sha256": "c110ca35810a24a65ecb34b712cc45c368132e07c2df53aa3ec0934fdeaca34a"
+      }
+    ],
+    "files_not_listed_in_supplied_inventory": [
+      "analysis/analyzer_console.log",
+      "analysis/checkout_commit.txt",
+      "analysis/evidence_inventory.json",
+      "analysis/temporal_analysis.json"
+    ],
+    "issues": [],
+    "missing_expected_summaries": [
+      "trial/source/source_summary.json",
+      "trial/session_summary.json"
+    ],
+    "supplied_inventory_verified_entries": 29,
+    "total_bytes": 2467976,
+    "tree_sha256": "8fb0caef65bfe5f8d9cd78b91e839f8c79121cbc725520e08d709629783535e4"
+  },
+  "limitations": [
+    "Per-file hashes bind these bytes, not the authenticity or completeness of the original host archive.",
+    "Observer /clock raw logging is throttled to at most one record per 50 monotonic ms; callback count comes from the summary.",
+    "Cadence is received/logged cadence. It does not measure producer publication time, DDS transit or executor take time.",
+    "Forward comparisons use the last clock already logged in this observer file, never a future clock or nearest match.",
+    "Observer and adapter are separate executors. Cross-process monotonic comparison assumes their reported common host clock; no boot-ID proof is archived.",
+    "A later observer clock cannot repair an adapter fault or authorize another command.",
+    "Repeated identical references have nonunique source correspondence; matching values do not prove message identity or delivery latency.",
+    "Source nonzero requests and accepted adapter targets do not establish controlled displacement.",
+    "Installed package versions and world XML do not establish the live publish_rate or selected RMW."
+  ],
+  "motion_authorized": false,
+  "observer_clock_callbacks_not_in_raw": 1,
+  "observer_clock_callbacks_reported": 225,
+  "observer_forward_comparison": {
+    "joint_states": {
+      "all": {
+        "future_over_100ms": 25,
+        "paired_samples": 618,
+        "sensor_500ms_or_more_behind": 0,
+        "sensor_minus_last_logged_clock_s": {
+          "count": 618,
+          "max": 0.156651,
+          "mean": 0.05056128640776699,
+          "median": 0.049995,
+          "min": 0.0,
+          "p05": 0.003333,
+          "p95": 0.09999
+        }
+      },
+      "before_first_adapter_effective_monotonic": {
+        "future_over_100ms": 24,
+        "paired_samples": 601,
+        "sensor_500ms_or_more_behind": 0,
+        "sensor_minus_last_logged_clock_s": {
+          "count": 601,
+          "max": 0.156651,
+          "mean": 0.05057175873544093,
+          "median": 0.049995,
+          "min": 0.0,
+          "p05": 0.003333,
+          "p95": 0.09999
+        }
+      },
+      "scope": "OBSERVER_FILE_ORDER_LAST_LOGGED_CLOCK_NOT_ADAPTER_STATE",
+      "sensor_samples_before_first_logged_clock": 2
+    },
+    "odometry": {
+      "all": {
+        "future_over_100ms": 25,
+        "paired_samples": 618,
+        "sensor_500ms_or_more_behind": 0,
+        "sensor_minus_last_logged_clock_s": {
+          "count": 618,
+          "max": 0.156651,
+          "mean": 0.05056128640776699,
+          "median": 0.049995,
+          "min": 0.0,
+          "p05": 0.003333,
+          "p95": 0.09999
+        }
+      },
+      "before_first_adapter_effective_monotonic": {
+        "future_over_100ms": 24,
+        "paired_samples": 601,
+        "sensor_500ms_or_more_behind": 0,
+        "sensor_minus_last_logged_clock_s": {
+          "count": 601,
+          "max": 0.156651,
+          "mean": 0.05057175873544093,
+          "median": 0.049995,
+          "min": 0.0,
+          "p05": 0.003333,
+          "p95": 0.09999
+        }
+      },
+      "scope": "OBSERVER_FILE_ORDER_LAST_LOGGED_CLOCK_NOT_ADAPTER_STATE",
+      "sensor_samples_before_first_logged_clock": 2
+    }
+  },
+  "observer_raw_counts": {
+    "clock": 224,
+    "joint_states": 620,
+    "odometry": 620,
+    "stamped_reference": 20,
+    "unstamped_twist": 20
+  },
+  "observer_summary_count_checks": {
+    "clock": true,
+    "joint_states": true,
+    "odometry": true,
+    "stamped_reference": true,
+    "unstamped_twist": true
+  },
+  "recorded_world_physics": {
+    "max_step_size": 0.003333,
+    "real_time_update_rate": 300.0
+  },
+  "reference_duplicates": {
+    "duplicate_conflicting_value_occurrences": 0,
+    "duplicate_occurrences": 9,
+    "duplicate_occurrences_marked_invalid": 9,
+    "duplicate_same_value_occurrences": 9,
+    "records": 20,
+    "repeated_stamp_groups": 9,
+    "unique_stamps": 11
+  },
+  "reference_source_correspondence": {
+    "comparison": "NANOSECOND_SIM_STAMP_AND_EXACT_REQUESTED_SPEED_YAW_VALUES",
+    "distinct_reference_signatures": 11,
+    "distinct_source_signatures": 17,
+    "reference_records_by_number_of_matching_source_records": {
+      "1": 2,
+      "2": 18
+    },
+    "source_signature_occurrences_not_observed": 11,
+    "unique_message_identity_proven": false,
+    "unmatched_reference_records": 0
+  },
+  "root_cause_component_established": false,
+  "run_id": "4422fae0d51647a99db1d330fc44b576",
+  "schema_version": 1,
+  "source_cadence": {
+    "callback_or_source_monotonic": {
+      "advancing_intervals": 31,
+      "first_s": 27520.398338774,
+      "interval_s": {
+        "count": 31,
+        "max": 0.08919894900100189,
+        "mean": 0.05622204206449697,
+        "median": 0.05278902999998536,
+        "min": 0.05093616800149903,
+        "p05": 0.05107209300149407,
+        "p95": 0.06753266950181569
+      },
+      "last_s": 27522.141222078,
+      "rate_hz": 17.786618260020102,
+      "regressions": 0,
+      "samples": 32,
+      "span_s": 1.742883303999406,
+      "zero_intervals": 0
+    },
+    "distinct_stamp_count": 17,
+    "distinct_stamp_rate_hz": 10.21378733618042,
+    "endpoint_sim_to_monotonic_ratio": 0.8988037216291647,
+    "missing_sim_stamps": 1,
+    "records": 32,
+    "simulation": {
+      "advancing_intervals": 16,
+      "first_s": 21.051228,
+      "interval_s": {
+        "count": 30,
+        "max": 0.11665500000000151,
+        "mean": 0.052217000000000034,
+        "median": 0.08332499999999854,
+        "min": 0.0,
+        "p05": 0.0,
+        "p95": 0.11515514999999893
+      },
+      "last_s": 22.617738,
+      "rate_hz": 19.15085125533829,
+      "regressions": 0,
+      "samples": 31,
+      "span_s": 1.566510000000001,
+      "zero_intervals": 14
+    }
+  },
+  "source_repeated_clock_values": {
+    "duplicate_conflicting_value_occurrences": 0,
+    "duplicate_occurrences": 14,
+    "duplicate_occurrences_marked_invalid": 0,
+    "duplicate_same_value_occurrences": 14,
+    "records": 32,
+    "repeated_stamp_groups": 14,
+    "unique_stamps": 17
+  },
+  "status": "OFFLINE_ARCHIVE_CADENCE_AUDIT",
+  "telemetry": {
+    "reference_invalid_reported": 9,
+    "status_reported": "TELEMETRY_INCOMPLETE",
+    "synchronized_reason_counts": {
+      "NO_STAMPED_REQUEST_WITHIN_50MS": 593
+    },
+    "synchronized_records": 620
+  },
+  "terminal": {
+    "adapter_clock_s": 22.617738,
+    "adapter_joint_stamp_s": 22.73106,
+    "adapter_odom_stamp_s": 22.73106,
+    "fault_latch_instant_known": false,
+    "first_fault_reason": "SENSOR_STAMP_OUTSIDE_CLOCK_WINDOW",
+    "first_fault_record_monotonic_s": 27522.169166742,
+    "next_observer_clock_after_fault_record_s": 0.013183695002226159,
+    "next_observer_clock_received_monotonic_s": 27522.182350437,
+    "next_observer_clock_s": 22.751058,
+    "same_stamp_callback_correspondence": {
+      "clock": {
+        "adapter_callback_monotonic_s": 27522.087154093,
+        "adapter_minus_observer_callback_s": 0.00795149699843023,
+        "observer_received_monotonic_s": 27522.079202596,
+        "observer_records_matching_terminal_adapter_stamp": 1
+      },
+      "joint_states": {
+        "adapter_callback_monotonic_s": 27522.169151042,
+        "adapter_minus_observer_callback_s": -0.007515269000577973,
+        "observer_received_monotonic_s": 27522.176666311,
+        "observer_records_matching_terminal_adapter_stamp": 1
+      },
+      "odometry": {
+        "adapter_callback_monotonic_s": 27522.169120482,
+        "adapter_minus_observer_callback_s": 0.0033024060030584224,
+        "observer_received_monotonic_s": 27522.165818076,
+        "observer_records_matching_terminal_adapter_stamp": 1
+      }
+    }
+  }
+}
