@@ -8,6 +8,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -271,6 +272,39 @@ int main(int argc,char ** argv) {
     {auto cb=c.callback(Topic::CLOCK,m);}
     CHECK(sink->records[4].gid_size==24&&(sink->records[4].flags&GID_PRESENT));
     CHECK(sink->records[4].flags&GID_TRUNCATED);
+  } else if(test=="write_read_only_episodes") {
+    CHECK(argc==3);
+    Config config;
+    config.directory=argv[2];
+    config.run_id=std::string(32,'d');
+    ticks=config.started_monotonic_ns=100000000000LL;
+    Trace backend(config);
+    Replay<Trace> r(&backend,false);
+    r.trace.begin_cycle();
+    r.graph(100);
+    for(int kind=0;kind<3;++kind) {r.sensor(kind,100,20);}
+
+    ticks=observed_ns(100.015625);
+    r.sensor(1,100.015625,20.125);
+    r.sensor(2,100.015625,20.125);
+    r.trace.begin_cycle();
+    ticks=observed_ns(100.03125);
+    r.sensor(0,100.03125,20.125);
+    r.poll(100.03125,100.03125);
+    CHECK(r.observed.clock_sync_recoveries==1);
+
+    ticks=observed_ns(100.046875);
+    r.sensor(2,100.046875,20.25);
+    r.trace.begin_cycle();
+    ticks=observed_ns(100.171875);
+    r.poll(100.171875,100.171875);
+    CHECK(r.observed.clock_sync_episodes==2 && r.observed.clock_sync_pending);
+    CHECK(r.observed.fault_reason=="SENSOR_CLOCK_SYNC_TIMEOUT");
+    backend.request_stop();
+    for(unsigned n=0;n<2000 && !backend.status().clean_close;++n) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(backend.status().clean_close);
   } else if(test=="write_zero_gid_fixture" || test=="write_cutoff_fixture") {
     CHECK(argc==3);Config config;config.directory=argv[2];config.run_id=std::string(32,'d');
     config.source_commit=std::string(40,'e');config.image_id="sha256:"+std::string(64,'f');
@@ -453,6 +487,37 @@ class TemporalTraceGuardTests(unittest.TestCase):
         self.assertEqual(marker['phase'], 'INSTANT')
         self.assertGreaterEqual(marker['monotonic_ns'], records[-3]['monotonic_ns'])
         self.assertEqual(result['records_dropped_reported'], 0)
+
+    def test_decoder_cli_reconstructs_actual_read_only_guard_recovery_then_timeout(self):
+        with tempfile.TemporaryDirectory(prefix='nav2-sync-episodes-') as directory:
+            root = Path(directory)
+            archive = root / 'archive'
+            archive.mkdir()
+            subprocess.run([str(self.binary), 'write_read_only_episodes', str(archive)],
+                           check=True, capture_output=True, text=True, timeout=15)
+            report = root / 'summary.json'
+            result = subprocess.run([sys.executable, str(ROOT / 'tools/auto_tuning/analyze_temporal_trace.py'),
+                                     '--trace', str(archive / 'temporal_trace.bin'), '--run-id', 'd' * 32,
+                                     '--output', str(report)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            summary = json.loads(report.read_text())
+        self.assertEqual(summary['status'], 'TRACE_COMPLETE')
+        self.assertEqual(summary['clock_sync_episodes_observed'], [1, 2])
+        details = summary['clock_sync_reconstruction']
+        self.assertEqual(details['coverage'], 'COMPLETE')
+        first, second = details['episodes']
+        self.assertEqual((first['episode'], first['outcome'], first['complete']), (1, 'RECOVERED', True))
+        self.assertEqual((second['episode'], second['outcome'], second['complete']), (2, 'FAULT', True))
+        self.assertEqual(first['onset']['origin'], 'OBSERVE_ODOM')
+        self.assertEqual(first['first_coherent_clock']['origin'], 'OBSERVE_CLOCK')
+        self.assertEqual(first['resolution']['origin'], 'POLL')
+        self.assertEqual(second['onset']['origin'], 'OBSERVE_JOINTS')
+        self.assertIsNone(second['first_coherent_clock'])
+        self.assertEqual(second['resolution']['origin'], 'POLL')
+        self.assertEqual(summary['first_fault_observed']['reason'], 'SENSOR_CLOCK_SYNC_TIMEOUT')
+        self.assertEqual([e['budget_start_monotonic_ns'] for e in (first, second)],
+                         [100_015_625_000, 100_046_875_000])
+        self.assertFalse(summary['motion_authorized'])
 
 
 for _case in CASES:

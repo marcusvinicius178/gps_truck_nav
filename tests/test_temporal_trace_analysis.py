@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +83,71 @@ def make_footer(attempted, committed, dropped=0, first=1, last=None, status=8, w
     return make_record(0, kind=11, attempted=attempted, committed=committed, dropped=dropped,
                        first=first, last=attempted if last is None else last,
                        status=status, writer_error=writer_error)
+
+
+class SyncWireFixture:
+    """Emit the v1 wrapper's nested scopes and copied transitions in producer order."""
+
+    def __init__(self):
+        self.records = []
+        self.fault = None
+        self.seq = self.cycle = self.callback = 0
+        self.episode = self.recoveries = 0
+        self.pending = False
+        self.snapshots = [(0, 0, 0, 0, 0)] * 3
+        for topic in (1, 2, 3):
+            self.sensor(topic, 22_000_000_000, 1_900_000_000 + 10 * topic)
+
+    def emit(self, kind, phase, mono, flags, **fields):
+        self.seq += 1
+        raw = make_record(self.seq, kind=kind, phase=phase, mono=mono, cycle=self.cycle,
+                          flags=flags | (256 if self.pending else 0),
+                          episode=self.episode, recoveries=self.recoveries, snapshots=self.snapshots, **fields)
+        if kind == 9:
+            self.fault = raw  # Same END payload in its reserved slot.
+        else:
+            self.records.append(raw)
+
+    def sensor(self, topic, stamp, at, *, onset=False):
+        self.cycle += 1
+        self.callback += 1
+        index = topic - 1
+        old_stamp, received, progressed, generation, presence = self.snapshots[index]
+        self.snapshots[index] = (old_stamp, received, progressed, generation + 1, presence)
+        sec, nsec = divmod(stamp, 1_000_000_000)
+        # Raw RMW timestamps run in the opposite order to local execution.
+        # They cannot select the trigger, establish a latency or set a deadline.
+        metadata = dict(callback=self.callback, topic_seq=generation + 1, topic=topic, sec=sec, nsec=nsec,
+                        metadata=1, source_time=1_600_000_000_000_000_000 - self.callback)
+        flags = 1 | 2 | 8 | 2048
+        self.emit(1, 1, at, flags, origin=1, begin=at, **metadata)
+        self.emit(2, 1, at + 1, flags, origin=topic + 1, begin=at + 1, **metadata)
+        self.snapshots[index] = (stamp, at + 2, at + 2, generation + 1, 15)
+        if onset:
+            self.pending = True
+            self.episode += 1
+        guard = dict(origin=topic + 1, begin=at + 1, end=at + 3, guard_time=at + 2, **metadata)
+        self.emit(2, 2, at + 3, flags | 1024 | 4096, **guard)
+        if onset:
+            self.emit(8, 3, at + 3, flags | 1024 | 4096, **guard)
+        self.emit(1, 2, at + 4, flags | 4096, origin=1, begin=at, end=at + 4, **metadata)
+
+    def poll(self, observed_at, *, timeout=False):
+        self.cycle += 1
+        self.emit(2, 1, observed_at - 1, 2048, origin=15, begin=observed_at - 1)
+        guard = dict(origin=15, begin=observed_at - 1, end=observed_at + 1, guard_time=observed_at)
+        if timeout:
+            guard.update(after=4, reason='SENSOR_CLOCK_SYNC_TIMEOUT')
+        else:
+            self.pending = False
+            self.recoveries += 1
+        flags = 1024 | 2048 | 4096
+        self.emit(2, 2, observed_at + 1, flags, **guard)
+        self.emit(9 if timeout else 8, 2 if timeout else 3, observed_at + 1, flags, **guard)
+
+    def footer(self, dropped=0):
+        return make_footer(self.seq, len(self.records) - dropped, dropped=dropped,
+                           status=8 | (16 | 32 if self.fault else 0) | (1 if dropped else 0))
 
 
 class TemporalTraceAnalysisTests(unittest.TestCase):
@@ -385,6 +451,250 @@ class TemporalTraceAnalysisTests(unittest.TestCase):
         self.assertEqual(decoded['snapshots']['odom']['stamp_ns'], 22_731_060_000)
         self.assertIsNone(decoded['snapshots']['joints']['stamp_ns'])
         self.assertEqual(self.report()['clock_sync_episodes_observed'], [13])
+
+    def test_reconstructs_two_recoveries_with_distinct_trigger_topics_and_clock_domains(self):
+        wire = SyncWireFixture()
+        for index, topic in enumerate((2, 3)):
+            at = 2_000_000_000 + index * 200_000_000
+            clock = wire.snapshots[0][0]
+            wire.sensor(topic, clock + 150_000_000, at, onset=True)
+            wire.sensor(1, clock + 49_990_000, at + 25_000_000)
+            wire.sensor(1, clock + 50_010_000, at + 50_000_000)
+            wire.poll(at + 2 + 99_999_999)
+        self.trace(wire.records, footer=wire.footer())
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_COMPLETE')
+        reconstruction = report['clock_sync_reconstruction']
+        self.assertEqual((reconstruction['coverage'], reconstruction['observed_episode_count'],
+                          reconstruction['episodes_omitted']), ('COMPLETE', 2, 0))
+        self.assertEqual([item['episode'] for item in reconstruction['episodes']], [1, 2])
+        for index, (episode, sensor, topic) in enumerate(
+                zip(reconstruction['episodes'], ('odom', 'joints'), ('/odom', '/joint_states'))):
+            at = 2_000_000_000 + index * 200_000_000
+            callback = 4 + 3 * index
+            clock = 22_000_000_000 + 50_010_000 * index
+            with self.subTest(episode=episode['episode']):
+                self.assertEqual((episode['complete'], episode['outcome']), (True, 'RECOVERED'))
+                onset = episode['onset']
+                self.assertEqual(onset['origin'], ('OBSERVE_ODOM', 'OBSERVE_JOINTS')[index])
+                self.assertEqual((onset['cycle_seq'], onset['callback_seq'], onset['topic_seq']),
+                                 (callback + index, callback, 2))
+                self.assertLess(onset['begin_seq'], onset['end_seq'])
+                self.assertEqual(onset['transition_seq'], onset['end_seq'] + 1)
+                self.assertFalse(onset['before']['pending'])
+                self.assertTrue(onset['after']['pending'])
+                self.assertEqual(onset['before']['snapshots'][sensor]['stamp_ns'], 22_000_000_000)
+                self.assertEqual(onset['after']['sensor_minus_clock_ns'][sensor], 150_000_000)
+                self.assertEqual(onset['after']['snapshots'][sensor]['received_monotonic_ns'], at + 2)
+                self.assertEqual(episode['budget_start_monotonic_ns'], at + 2)
+                self.assertEqual(episode['deadline_monotonic_ns'], at + 2 + 100_000_000)
+                coherent = episode['first_coherent_clock']
+                self.assertEqual((coherent['origin'], coherent['callback_seq']), ('OBSERVE_CLOCK', callback + 2))
+                self.assertEqual(coherent['before']['sensor_minus_clock_ns'][sensor], 100_010_000)
+                self.assertEqual(coherent['after']['sensor_minus_clock_ns'][sensor], 99_990_000)
+                self.assertTrue(coherent['after']['pending'])
+                resolution = episode['resolution']
+                self.assertEqual((resolution['origin'], resolution['callback_seq']), ('POLL', 0))
+                self.assertLess(coherent['end_seq'], resolution['begin_seq'])
+                self.assertEqual(resolution['transition_seq'], resolution['end_seq'] + 1)
+                self.assertTrue(resolution['before']['pending'])
+                self.assertFalse(resolution['after']['pending'])
+                self.assertEqual(resolution['after']['recoveries'], index + 1)
+                self.assertEqual(episode['to_first_coherent_clock_ns'], 50_000_000)
+                self.assertEqual(episode['to_resolution_ns'], 99_999_999)
+                order = [(row['callback_seq'], row['topic'], row['stamp_ns'])
+                         for row in episode['sensor_callback_order'] if row['callback_seq'] >= callback]
+                self.assertEqual(order, [(callback, topic, clock + 150_000_000),
+                                         (callback + 1, '/clock', clock + 49_990_000),
+                                         (callback + 2, '/clock', clock + 50_010_000)])
+                for raw in episode['sensor_callback_order']:
+                    self.assertEqual(raw['rmw_source_timestamp_ns'], 1_600_000_000_000_000_000 - raw['callback_seq'])
+                    self.assertIn('UNKNOWN', raw['rmw_timestamp_domain'])
+                    self.assertIsNone(raw['rmw_received_timestamp_ns'])
+
+    def test_rounded_boundary_does_not_prove_first_coherence_or_override_observed_recovery(self):
+        wire = SyncWireFixture()
+        wire.sensor(2, 22_150_000_000, 2_000_000_000, onset=True)
+        wire.sensor(1, 22_050_000_000, 2_020_000_000)
+        wire.sensor(1, 22_150_000_000, 2_030_000_000)
+        wire.poll(2_040_000_000)
+        self.trace(wire.records, footer=wire.footer())
+        result = self.report()['clock_sync_reconstruction']
+        episode, = result['episodes']
+        self.assertEqual((result['coverage'], episode['outcome'], episode['complete']),
+                         ('PARTIAL', 'RECOVERED', False))
+        self.assertIsNone(episode['first_coherent_clock'])
+        self.assertIsNone(episode['to_first_coherent_clock_ns'])
+        self.assertIn('CLOCK_STAMP_WINDOW_AMBIGUOUS', episode['issues'])
+
+    def test_clock_trigger_with_two_future_sensors_uses_the_earliest_offending_receipt(self):
+        wire = SyncWireFixture()
+        wire.sensor(2, 22_230_000_000, 2_000_000_000)
+        wire.sensor(3, 22_240_000_000, 2_010_000_000)
+        wire.sensor(1, 22_050_000_000, 2_020_000_000, onset=True)
+        wire.sensor(1, 22_230_000_000, 2_040_000_000)
+        wire.poll(2_070_000_002)
+        self.trace(wire.records, footer=wire.footer())
+        reconstruction = self.report()['clock_sync_reconstruction']
+        episode, = reconstruction['episodes']
+        self.assertEqual((episode['complete'], episode['outcome']), (True, 'RECOVERED'))
+        self.assertEqual(episode['onset']['origin'], 'OBSERVE_CLOCK')
+        self.assertEqual(episode['onset']['guard_observation_monotonic_ns'], 2_020_000_002)
+        self.assertEqual(episode['onset']['after']['sensor_minus_clock_ns'],
+                         {'odom': 180_000_000, 'joints': 190_000_000})
+        self.assertEqual(episode['budget_start_monotonic_ns'], 2_000_000_002)
+        self.assertEqual(episode['deadline_monotonic_ns'], 2_100_000_002)
+        self.assertEqual(episode['to_first_coherent_clock_ns'], 40_000_000)
+        self.assertEqual(episode['to_resolution_ns'], 70_000_000)
+        order = [(event['topic'], event['callback_seq']) for event in episode['sensor_callback_order']]
+        self.assertEqual(order, [('/odom', 4), ('/joint_states', 5), ('/clock', 6), ('/clock', 7)])
+
+    def test_reconstructs_timeout_from_faulting_poll_even_after_clock_coherence(self):
+        wire = SyncWireFixture()
+        at = 2_000_000_000
+        wire.sensor(3, 22_150_000_001, at, onset=True)
+        wire.sensor(1, 22_150_000_001, at + 90_000_000)
+        wire.poll(at + 2 + 100_000_001, timeout=True)
+        self.trace(wire.records, fault=wire.fault, footer=wire.footer())
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_COMPLETE')
+        episode, = report['clock_sync_reconstruction']['episodes']
+        self.assertEqual((episode['complete'], episode['outcome']), (True, 'FAULT'))
+        self.assertEqual(episode['resolution']['origin'], 'POLL')
+        self.assertEqual(episode['resolution']['after']['state'], 'FAULT')
+        self.assertEqual(episode['resolution']['guard_observation_monotonic_ns'],
+                         episode['deadline_monotonic_ns'] + 1)
+        self.assertEqual(episode['resolution']['end_seq'] + 1, report['first_fault_observed']['seq'])
+        self.assertEqual(episode['first_coherent_clock']['guard_observation_monotonic_ns'], at + 90_000_002)
+        self.assertEqual(episode['resolution']['after']['recoveries'], 0)
+
+    def test_capture_ending_pending_never_infers_recovery(self):
+        wire = SyncWireFixture()
+        wire.sensor(2, 22_150_000_001, 2_000_000_000, onset=True)
+        self.trace(wire.records, footer=wire.footer())
+        report = self.report()
+        self.assertEqual(report['status'], 'TRACE_COMPLETE')
+        episode, = report['clock_sync_reconstruction']['episodes']
+        self.assertEqual(episode['outcome'], 'UNRESOLVED')
+        self.assertFalse(episode['complete'])
+        self.assertIsNone(episode['first_coherent_clock'])
+        self.assertIsNone(episode['resolution'])
+
+    def test_missing_poll_boundary_or_transition_cannot_establish_a_recovery(self):
+        for removed in (-3, -2, -1):
+            with self.subTest(removed=removed):
+                wire = SyncWireFixture()
+                wire.sensor(2, 22_150_000_001, 2_000_000_000, onset=True)
+                wire.sensor(1, 22_150_000_001, 2_030_000_000)
+                wire.poll(2_040_000_000)
+                # Keep the footer and its accounting valid for a cleanly closed,
+                # zero-drop wire stream in which a mandatory scope record is absent.
+                del wire.records[removed]
+                frames = []
+                for seq, frame in enumerate(wire.records, start=1):
+                    raw = bytearray(frame)
+                    write_number(raw, 16, 'Q', seq)
+                    frames.append(finish_record(raw))
+                self.trace(frames, footer=make_footer(len(frames), len(frames)))
+                result = self.report()['clock_sync_reconstruction']
+                self.assertEqual(result['coverage'], 'PARTIAL')
+                episode, = result['episodes']
+                self.assertFalse(episode['complete'])
+                self.assertEqual(episode['outcome'], 'UNRESOLVED')
+                self.assertIsNone(episode['resolution'])
+
+    def test_dropped_and_corrupt_archives_never_certify_complete_episode_reconstruction(self):
+        wire = SyncWireFixture()
+        wire.sensor(2, 22_150_000_001, 2_000_000_000, onset=True)
+        wire.sensor(1, 22_150_000_001, 2_030_000_000)
+        wire.poll(2_040_000_000)
+        self.trace(wire.records[:1] + wire.records[2:], footer=wire.footer(dropped=1))
+        dropped = self.report()
+        self.assertEqual((dropped['status'], dropped['records_dropped_reported']), ('TRACE_INCOMPLETE', 1))
+        result = dropped['clock_sync_reconstruction']
+        self.assertEqual(result['coverage'], 'PARTIAL')
+        self.assertFalse(result['episodes'][0]['complete'])
+
+        damaged = bytearray(wire.records[-3])  # POLL BEGIN, before the alleged recovery.
+        damaged[180] ^= 1
+        self.trace(wire.records[:-3] + [bytes(damaged)] + wire.records[-2:], footer=wire.footer())
+        corrupt = self.report()
+        self.assertEqual(corrupt['status'], 'TRACE_CORRUPT')
+        result = corrupt['clock_sync_reconstruction']
+        self.assertEqual(result['coverage'], 'PARTIAL')
+        episode, = result['episodes']
+        self.assertFalse(episode['complete'])
+        self.assertEqual(episode['outcome'], 'UNRESOLVED')
+        self.assertIsNone(episode['resolution'])
+
+    def test_valid_crc_cannot_bind_a_marker_with_another_snapshot_to_a_recovery(self):
+        wire = SyncWireFixture()
+        wire.sensor(3, 22_150_000_000, 2_000_000_000, onset=True)
+        wire.sensor(1, 22_150_000_000, 2_030_000_000)
+        wire.poll(2_040_000_000)
+        marker = bytearray(wire.records[-1])
+        write_number(marker, 176, 'q', 22_160_000_000)
+        self.trace(wire.records[:-1] + [finish_record(marker)], footer=wire.footer())
+        result = self.report()['clock_sync_reconstruction']
+        episode, = result['episodes']
+        self.assertEqual((result['coverage'], episode['outcome']), ('PARTIAL', 'UNRESOLVED'))
+        self.assertIn('MISSING_OR_CONTRADICTORY_SYNC_TRANSITION', episode['issues'])
+        self.assertIsNone(episode['resolution'])
+
+    def test_limits_mark_omissions_without_suppressing_original_wire_ids_or_order(self):
+        wire = SyncWireFixture()
+        for index, topic in enumerate((2, 3)):
+            at = 2_000_000_000 + index * 200_000_000
+            stamp = wire.snapshots[0][0] + 150_000_000
+            wire.sensor(topic, stamp, at, onset=True)
+            wire.sensor(1, stamp, at + 30_000_000)
+            wire.poll(at + 40_000_000)
+        self.trace(wire.records, footer=wire.footer())
+        complete = self.report()['clock_sync_reconstruction']['episodes']
+        rows = []
+        with patch.multiple(analysis, MAX_REPORTED_EPISODES=1, MAX_CALLBACKS_PER_EPISODE=1):
+            report = analysis.analyze(self.path, RUN, rows.append)
+        limited = report['clock_sync_reconstruction']
+        self.assertEqual((report['status'], limited['coverage']), ('TRACE_COMPLETE', 'PARTIAL'))
+        self.assertEqual((limited['observed_episode_count'], limited['episodes_omitted']), (2, 1))
+        self.assertEqual(report['clock_sync_episodes_observed'], [1, 2])
+        self.assertEqual([row['seq'] for row in rows if row['storage'] == 'NORMAL_STREAM'],
+                         list(range(1, wire.seq + 1)))
+        episode, = limited['episodes']
+        retained, = episode['sensor_callback_order']
+        self.assertEqual(episode['episode'], 1)
+        self.assertFalse(episode['complete'])
+        self.assertIn(retained, complete[0]['sensor_callback_order'])
+        self.assertEqual(episode['sensor_callbacks_omitted'], len(complete[0]['sensor_callback_order']) - 1)
+
+    def test_spurious_zero_transition_and_regressed_episode_counters_make_coverage_partial(self):
+        wire = SyncWireFixture()
+        wire.sensor(3, 22_150_000_000, 2_000_000_000, onset=True)
+        wire.sensor(1, 22_150_000_000, 2_030_000_000)
+        wire.poll(2_040_000_000)
+        for frames, issue in (
+                ([make_record(kind=8, phase=3)], 'SYNC_TRANSITION_WITHOUT_EPISODE'),
+                (wire.records + [make_record(wire.seq + 1, mono=2_040_000_002)],
+                 'DISCONTINUOUS_OR_INCONSISTENT_SYNC_COUNTERS')):
+            with self.subTest(issue=issue):
+                self.trace(frames, footer=make_footer(len(frames), len(frames)))
+                result = self.report()['clock_sync_reconstruction']
+                self.assertEqual(result['coverage'], 'PARTIAL')
+                self.assertIn(issue, result['counter_issues'])
+
+    def test_sensor_guard_without_its_own_enclosing_callback_cannot_establish_onset(self):
+        wire = SyncWireFixture()
+        wire.sensor(3, 22_150_000_000, 2_000_000_000, onset=True)
+        for index in (-4, -3, -2):  # Matched guard BEGIN, END and its copied marker.
+            frame = bytearray(wire.records[index])
+            write_number(frame, 32, 'Q', 99)
+            wire.records[index] = finish_record(frame)
+        self.trace(wire.records, footer=wire.footer())
+        result = self.report()['clock_sync_reconstruction']
+        episode, = result['episodes']
+        self.assertEqual(result['coverage'], 'PARTIAL')
+        self.assertIsNone(episode['onset'])
+        self.assertIn('GUARD_SENSOR_CALLBACK_NOT_CORROBORATED', episode['issues'])
 
     def test_bounded_reason_preserves_truncation_and_non_utf8_bytes(self):
         reason = b'\xff' * 128

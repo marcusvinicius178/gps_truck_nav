@@ -2,6 +2,8 @@
 """Observe one already running desktop prepare on the host, with Docker stats/top and /proc."""
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import json
 import math
 import os
@@ -20,6 +22,7 @@ INSPECT_FORMAT = ('{"Id":{{json .Id}},"Image":{{json .Image}},"State":{{json .St
                   '"Config":{"Labels":{{json .Config.Labels}}},"HostConfig":{"NetworkMode":{{json .HostConfig.NetworkMode}}}}')
 PERIOD = 0.01
 WINDOW = 100.0
+RSS_SERIES = 'process-rss.jsonl'
 
 
 def require(condition, message):
@@ -109,6 +112,26 @@ def cpu_coverage(rows, start, end):
                 and all(0 < b - a <= 3 for a, b in zip(times, times[1:])))
 
 
+@contextmanager
+def buffered_rss_series(out, report):
+    # Save complete observations even if PID verification or acquisition fails.
+    # Defer serialization and disk writes until after the measurement window.
+    rows = []
+    with (out / RSS_SERIES).open('xb') as stream:
+        report['rss_series_file'] = RSS_SERIES
+        try:
+            yield rows
+        finally:
+            # Bind the series to the run/PID/start-time identities in sampling.json.
+            digest = hashlib.sha256()
+            for row in rows:
+                line = (json.dumps(row, separators=(',', ':'), allow_nan=False) + '\n').encode('ascii')
+                stream.write(line)
+                digest.update(line)
+            stream.flush()
+            report['rss_series_sha256'] = digest.hexdigest()
+
+
 def measure(root, case, out, report):
     session = root / case
     manifest, guard = ready_manifest(session, case)
@@ -137,14 +160,17 @@ def measure(root, case, out, report):
                   events=[], peak_summed_rss_bytes=None)
     require(time.monotonic() < planned_start - 2, 'Too late to start stats before the paired window')
     cpu = []
-    peak, pending = 0, b''
+    pending = b''
     last_cpu_read = None
-    with (out / 'docker-stats.jsonl').open('x') as log, (out / 'docker-stats.stderr').open('xb') as errors:
+    slots = math.ceil(WINDOW / PERIOD)
+    with buffered_rss_series(out, report) as rss_samples, \
+            (out / 'docker-stats.jsonl').open('x') as log, (out / 'docker-stats.stderr').open('xb') as errors:
         worker = subprocess.Popen(DOCKER + ['stats', '--no-trunc', '--format', '{{.ID}} {{.CPUPerc}}', cid],
                                   stdout=subprocess.PIPE, stderr=errors, env=env)
         try:
             os.set_blocking(worker.stdout.fileno(), False)
             next_sample = planned_start
+            next_slot = 0
             while True:
                 now = time.monotonic()
                 if now >= planned_end:
@@ -181,18 +207,26 @@ def measure(root, case, out, report):
                     report['events'].append({'seq': seq, 'producer_monotonic_s': stamp,
                                              'sample_begin_monotonic_s': now,
                                              'sample_end_monotonic_s': time.monotonic()})
-                rss = 0
+                # Window membership uses the original sampler tick. The RSS
+                # interval brackets the two sequential reads and may cross the
+                # window end if the kernel or scheduler delays either read.
+                require(len(rss_samples) < slots, 'RSS sample count exceeds planned slots')
+                by_process = {}
+                rss_begin = time.monotonic()
                 for role, pid in pids.items():
                     ticks, resident = process_stat(pid)
                     require(ticks == starts[role] and resident > 0, 'Process changed or RSS unavailable')
-                    rss += resident
-                peak = max(peak, rss)
+                    by_process[role] = resident
+                rss_end = time.monotonic()
+                rss_samples.append({'tick_monotonic_s': now, 'sample_begin_monotonic_s': rss_begin,
+                                    'sample_end_monotonic_s': rss_end, 'rss_bytes': by_process})
                 previous = report.get('last_sample_monotonic_s', planned_start)
                 report['max_sampler_gap_s'] = max(report['max_sampler_gap_s'], now - previous)
                 report['sample_count'] += 1
                 report['last_sample_monotonic_s'] = now
                 # After a sampling delay, skip stale sample times instead of busy-looping.
-                next_sample = planned_start + (math.floor((now - planned_start) / PERIOD) + 1) * PERIOD
+                next_slot = max(next_slot + 1, math.floor((now - planned_start) / PERIOD) + 1)
+                next_sample = planned_start + next_slot * PERIOD
             report['finished_monotonic_s'] = time.monotonic()
         finally:
             if worker.poll() is None:
@@ -203,9 +237,22 @@ def measure(root, case, out, report):
                 worker.kill()
                 report['docker_stats_exit'] = worker.wait(timeout=2)
             worker.stdout.close()
-    require(live_processes() == pids and
-            all(process_stat(pid)[0] == starts[role] for role, pid in pids.items()),
-            'Process identity changed during sampling')
+        require(live_processes() == pids and
+                all(process_stat(pid)[0] == starts[role] for role, pid in pids.items()),
+                'Process identity changed during sampling')
+    # max() retains the first sample on ties. The two individual maxima can
+    # fall on different ticks; the historical gate uses the same-tick sum.
+    peak = 0
+    if rss_samples:
+        peak_sample = max(rss_samples, key=lambda row: sum(row['rss_bytes'].values()))
+        peak = sum(peak_sample['rss_bytes'].values())
+        peaks_by_process = {}
+        for role in pids:
+            row = max(rss_samples, key=lambda row: row['rss_bytes'][role])
+            peaks_by_process[role] = {'rss_bytes': row['rss_bytes'][role], 'tick_monotonic_s': row['tick_monotonic_s'],
+                                      'sample_begin_monotonic_s': row['sample_begin_monotonic_s'],
+                                      'sample_end_monotonic_s': row['sample_end_monotonic_s']}
+        report.update(summed_rss_peak_sample=peak_sample, rss_peaks_by_process=peaks_by_process)
     events = report['events']
     skips = [[a['seq'], b['seq']] for a, b in zip(events, events[1:]) if b['seq'] != a['seq'] + 1]
     gaps = [b['producer_monotonic_s'] - a['producer_monotonic_s'] for a, b in zip(events, events[1:])]

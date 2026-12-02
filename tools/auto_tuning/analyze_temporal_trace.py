@@ -266,6 +266,269 @@ def series(values):
             'interval_ns': distribution(intervals)}
 
 
+# These are the fixed bounds used by commissioning_adapter/guard.hpp. Simulated
+# stamp differences and the monotonic reconciliation budget are separate clocks.
+FUTURE_STAMP_NS = 100_000_000
+STALE_STAMP_NS = 500_000_000
+SYNC_BUDGET_NS = 100_000_000
+MAX_REPORTED_EPISODES = 256
+MAX_CALLBACKS_PER_EPISODE = 64
+SENSOR_TOPICS = ('/clock', '/odom', '/joint_states')
+SENSOR_ORIGINS = {'OBSERVE_CLOCK': '/clock', 'OBSERVE_ODOM': '/odom', 'OBSERVE_JOINTS': '/joint_states'}
+
+
+def sync_view(item):
+    snapshots = item['snapshots']
+    clock = snapshots['clock']
+    leads = {}
+    for key in ('odom', 'joints'):
+        sensor = snapshots[key]
+        leads[key] = (sensor['stamp_ns'] - clock['stamp_ns']
+                      if sensor['stamp_valid'] and clock['stamp_valid'] else None)
+    return {'state': item['state_after'], 'pending': item['clock_sync_pending'],
+            'motion_committed': item['motion_committed'],
+            'recoveries': item['clock_sync_recoveries'], 'snapshots': snapshots,
+            'sensor_minus_clock_ns': leads}
+
+
+def stamp_window(view):
+    """Classify only differences distinguishable after rounding both guard doubles to ns."""
+    leads = view['sensor_minus_clock_ns'].values()
+    if any(x is not None and (x > FUTURE_STAMP_NS + 1 or x < -STALE_STAMP_NS - 1) for x in leads):
+        return False
+    if any(x is None or abs(x - FUTURE_STAMP_NS) <= 1 or abs(x + STALE_STAMP_NS) <= 1 for x in leads):
+        return None
+    return True
+
+
+def sync_budget_start(view):
+    ahead = []
+    for key, lead in view['sensor_minus_clock_ns'].items():
+        if lead is None or abs(lead - FUTURE_STAMP_NS) <= 1:
+            return None
+        if lead > FUTURE_STAMP_NS:
+            receipt = view['snapshots'][key]['received_monotonic_ns']
+            if receipt is None or receipt < 0:
+                return None
+            ahead.append(receipt)
+    return min(ahead) if ahead else None
+
+
+def sync_call(begin, end):
+    return {'begin_seq': begin['seq'], 'end_seq': end['seq'], 'transition_seq': None,
+            'origin': end['origin_name'], 'cycle_seq': end['cycle_seq'], 'callback_seq': end['callback_seq'],
+            'topic_seq': end['topic_seq'], 'topic': end['topic'], 'reason': end['reason'],
+            'call_begin_monotonic_ns': begin['monotonic_ns'], 'call_end_monotonic_ns': end['monotonic_ns'],
+            'guard_observation_monotonic_ns': end['guard_observation_monotonic_ns'],
+            'before': sync_view(begin), 'after': sync_view(end)}
+
+
+def add_episode_issue(episode, reason):
+    if reason not in episode['issues']:
+        episode['issues'].append(reason)
+
+
+class SyncReconstruction:
+    """Consume only validated original normal frames, retaining bounded evidence per episode."""
+    def __init__(self, first_fault):
+        self.first_fault = first_fault
+        self.episodes = {}
+        self.latest_callbacks = {}
+        self.guard_begin = None
+        self.transition = None
+        self.last_seq = 0
+        self.last_episode = self.last_recoveries = 0
+        self.counter_issues = set()
+
+    def episode(self, number):
+        if not number:
+            return None
+        if number not in self.episodes and len(self.episodes) < MAX_REPORTED_EPISODES:
+            self.episodes[number] = {'episode': number, 'outcome': 'UNRESOLVED', 'complete': False,
+                'onset': None, 'first_coherent_clock': None, 'resolution': None,
+                'sensor_callback_order': [], 'sensor_callbacks_omitted': 0,
+                'budget_start_monotonic_ns': None, 'deadline_monotonic_ns': None,
+                'to_first_coherent_clock_ns': None, 'to_resolution_ns': None, 'issues': []}
+        return self.episodes.get(number)
+
+    def check_transition(self, item, wire):
+        """The bridge duplicates the END after changing kind, sequence, phase and CRC."""
+        if self.transition is None:
+            return False
+        episode, role, call, previous = self.transition
+        self.transition = None
+        if (item['kind'] != 'SYNC_PENDING' or item['phase'] != 'TRANSITION'
+                or previous[24:128] != wire[24:128] or previous[132:760] != wire[132:760]):
+            add_episode_issue(episode, 'MISSING_OR_CONTRADICTORY_SYNC_TRANSITION')
+            return False
+        call['transition_seq'] = item['seq']
+        if role == 'recovery':
+            episode['resolution'] = call
+            episode['outcome'] = 'RECOVERED'
+        return True
+
+    def consume(self, item, wire, active_callbacks):
+        expected = self.last_seq + 1
+        if self.first_fault is not None and expected == self.first_fault['seq']:
+            expected += 1
+        if item['seq'] != expected:
+            if self.transition is not None:
+                add_episode_issue(self.transition[0], 'MISSING_OR_CONTRADICTORY_SYNC_TRANSITION')
+            self.transition = self.guard_begin = None
+            self.latest_callbacks.clear()
+            for episode in self.episodes.values():
+                if episode['outcome'] == 'UNRESOLVED':
+                    add_episode_issue(episode, 'SEQUENCE_GAP')
+        self.last_seq = item['seq']
+        matched_transition = self.check_transition(item, wire)
+        number, recovered = item['clock_sync_episode'], item['clock_sync_recoveries']
+        episode = self.episode(number)
+        if (number not in (self.last_episode, self.last_episode + 1)
+                or recovered not in (self.last_recoveries, self.last_recoveries + 1)
+                or number - recovered != int(item['clock_sync_pending'])):
+            self.counter_issues.add('DISCONTINUOUS_OR_INCONSISTENT_SYNC_COUNTERS')
+        self.last_episode, self.last_recoveries = number, recovered
+        if item['kind'] == 'SYNC_PENDING':
+            if not number:
+                self.counter_issues.add('SYNC_TRANSITION_WITHOUT_EPISODE')
+            elif episode is not None and not matched_transition:
+                add_episode_issue(episode, 'UNMATCHED_SYNC_TRANSITION')
+            return
+        if item['kind'] == 'CALLBACK' and item['phase'] == 'BEGIN' and item['topic'] in SENSOR_TOPICS:
+            stamp = (item['stamp_sec'] * 1_000_000_000 + item['stamp_nanosec']
+                     if item['stamp_valid'] else None)
+            entry = {key: item[key] for key in (
+                'seq', 'topic', 'cycle_seq', 'callback_seq', 'topic_seq', 'monotonic_ns',
+                'publisher_gid_hex', 'publisher_gid_truncated', 'rmw_publication_sequence',
+                'rmw_reception_sequence', 'rmw_source_timestamp_ns', 'rmw_received_timestamp_ns',
+                'rmw_timestamp_domain', 'rmw_metadata_support')}
+            entry['stamp_ns'] = stamp
+            self.latest_callbacks[item['topic']] = entry
+            if episode is not None and item['clock_sync_pending'] and episode['outcome'] == 'UNRESOLVED':
+                if len(episode['sensor_callback_order']) < MAX_CALLBACKS_PER_EPISODE:
+                    episode['sensor_callback_order'].append(entry)
+                else:
+                    episode['sensor_callbacks_omitted'] += 1
+        if item['kind'] != 'GUARD_CALL':
+            return
+        if item['phase'] == 'BEGIN':
+            self.guard_begin = item
+            return
+        if item['phase'] != 'END':
+            return
+        begin, self.guard_begin = self.guard_begin, None
+        if episode is None or episode['outcome'] != 'UNRESOLVED':
+            return
+        keys = ('origin', 'cycle_seq', 'callback_seq', 'topic_seq', 'topic', 'state_before')
+        if (begin is None or any(begin[k] != item[k] for k in keys)
+                or begin['call_begin_monotonic_ns'] != begin['monotonic_ns']
+                or begin['monotonic_ns'] != item['call_begin_monotonic_ns']
+                or item['monotonic_ns'] != item['call_end_monotonic_ns']):
+            add_episode_issue(episode, 'UNPAIRED_GUARD_CALL')
+            return
+        before_pending, after_pending = begin['clock_sync_pending'], item['clock_sync_pending']
+        onset = (not before_pending and after_pending
+                 and item['clock_sync_episode'] == begin['clock_sync_episode'] + 1
+                 and item['clock_sync_recoveries'] == begin['clock_sync_recoveries'])
+        recovery = (before_pending and not after_pending and item['origin_name'] == 'POLL'
+                    and item['clock_sync_episode'] == begin['clock_sync_episode']
+                    and item['clock_sync_recoveries'] == begin['clock_sync_recoveries'] + 1
+                    and item['state_after'] != 'FAULT')
+        first_fault = begin['state_after'] != 'FAULT' and item['state_after'] == 'FAULT'
+        origin = item['origin_name']
+        if onset and origin != 'POLL' and origin not in SENSOR_ORIGINS:
+            add_episode_issue(episode, 'INVALID_ONSET_ORIGIN')
+            return
+        if origin in SENSOR_ORIGINS:
+            context = active_callbacks.get(item['callback_seq'])
+            if (context is None or item['topic'] != SENSOR_ORIGINS[origin]
+                    or context[:3] != (item['topic'], item['topic_seq'], item['cycle_seq'])):
+                add_episode_issue(episode, 'GUARD_SENSOR_CALLBACK_NOT_CORROBORATED')
+                return
+        if origin == 'POLL' and (item['callback_seq'] or item['topic_seq'] or item['topic'] is not None):
+            add_episode_issue(episode, 'INVALID_POLL_CALLBACK_CONTEXT')
+            return
+        if onset:
+            call = sync_call(begin, item)
+            if episode['onset'] is not None:
+                add_episode_issue(episode, 'DUPLICATE_ONSET')
+                return
+            episode['onset'] = call
+            self.transition = (episode, 'onset', call, wire)
+            recent = sorted(self.latest_callbacks.values(), key=lambda v: v['seq'])
+            omitted = max(0, len(recent) - MAX_CALLBACKS_PER_EPISODE)
+            episode['sensor_callback_order'] = recent[omitted:]
+            episode['sensor_callbacks_omitted'] = omitted
+            start = sync_budget_start(call['after'])
+            if start is None:
+                add_episode_issue(episode, 'BUDGET_ORIGIN_NOT_IDENTIFIABLE')
+            else:
+                episode['budget_start_monotonic_ns'] = start
+                episode['deadline_monotonic_ns'] = start + SYNC_BUDGET_NS
+        elif recovery:
+            self.transition = (episode, 'recovery', sync_call(begin, item), wire)
+        elif (before_pending and after_pending and item['origin_name'] == 'OBSERVE_CLOCK'
+              and episode['first_coherent_clock'] is None and not first_fault):
+            call = sync_call(begin, item)
+            coherent = stamp_window(call['after'])
+            if coherent is None:
+                add_episode_issue(episode, 'CLOCK_STAMP_WINDOW_AMBIGUOUS')
+            if (coherent and episode['onset'] is not None and 'SEQUENCE_GAP' not in episode['issues']
+                    and 'CLOCK_STAMP_WINDOW_AMBIGUOUS' not in episode['issues']):
+                episode['first_coherent_clock'] = call
+        if first_fault and (before_pending or after_pending):
+            episode['resolution'] = episode['onset'] if onset else sync_call(begin, item)
+            episode['outcome'] = 'FAULT'
+            if self.first_fault is not None and self.first_fault['seq'] == item['seq'] + 1:
+                episode['resolution']['first_fault_seq'] = self.first_fault['seq']
+            else:
+                add_episode_issue(episode, 'FIRST_FAULT_SLOT_NOT_CORROBORATED')
+
+    def report(self, observed, status):
+        if self.transition is not None:
+            add_episode_issue(self.transition[0], 'MISSING_OR_CONTRADICTORY_SYNC_TRANSITION')
+        for episode in self.episodes.values():
+            for reason in sorted(self.counter_issues):
+                add_episode_issue(episode, reason)
+            if status != 'TRACE_COMPLETE':
+                add_episode_issue(episode, 'ARCHIVE_NOT_COMPLETE')
+            if episode['onset'] is None:
+                add_episode_issue(episode, 'ONSET_NOT_OBSERVED')
+            if episode['resolution'] is None:
+                add_episode_issue(episode, 'RESOLUTION_NOT_OBSERVED')
+            if episode['outcome'] == 'RECOVERED' and episode['first_coherent_clock'] is None:
+                add_episode_issue(episode, 'FIRST_COHERENT_CLOCK_NOT_IDENTIFIABLE')
+            if episode['sensor_callbacks_omitted']:
+                add_episode_issue(episode, 'CALLBACK_REPORT_LIMIT')
+            for name, duration in (('first_coherent_clock', 'to_first_coherent_clock_ns'),
+                                   ('resolution', 'to_resolution_ns')):
+                call, start = episode[name], episode['budget_start_monotonic_ns']
+                if call is None or start is None:
+                    continue
+                end = call['guard_observation_monotonic_ns']
+                if end is None or end < start or end > call['call_end_monotonic_ns'] + 1:
+                    add_episode_issue(episode, name.upper() + '_GUARD_TIME_UNAVAILABLE_OR_INCONSISTENT')
+                    continue
+                episode[duration] = end - start
+            if (episode['outcome'] == 'RECOVERED' and episode['to_resolution_ns'] is not None
+                    and episode['to_resolution_ns'] > SYNC_BUDGET_NS + 1):
+                add_episode_issue(episode, 'RECOVERY_TIME_CONTRADICTS_BUDGET')
+            episode['complete'] = not episode['issues']
+        omitted = len(observed) - len(self.episodes)
+        complete = (status == 'TRACE_COMPLETE' and not omitted and not self.counter_issues
+                    and all(e['complete'] for e in self.episodes.values()))
+        return {'coverage': 'COMPLETE' if complete else 'PARTIAL', 'observed_episode_count': len(observed),
+                'episodes': list(self.episodes.values()), 'episodes_omitted': omitted,
+                'counter_issues': sorted(self.counter_issues),
+                'episode_limit': MAX_REPORTED_EPISODES, 'callback_limit_per_episode': MAX_CALLBACKS_PER_EPISODE,
+                'scope': 'ADAPTER_PROCESSING_ORDER_IN_CAPTURE_ONLY',
+                'future_stamp_tolerance_sim_ns': FUTURE_STAMP_NS, 'old_stamp_limit_sim_ns': STALE_STAMP_NS,
+                'budget_duration_monotonic_ns': SYNC_BUDGET_NS,
+                'timing_basis': 'Budget derived from rounded guard receipt snapshots. Elapsed times use guard observation, not DDS arrival.',
+                'coherence_basis': 'Both sensor stamps within the guard window. Differences within 1 ns of a threshold remain ambiguous after rounding.',
+                'callback_scope': 'Latest observed BEGIN per sensor topic at onset, then retained sensor callback entries while pending.'}
+
+
 def analyze(path, expected_run_id=None, emit=None):
     """Analyze bounded archived bytes; optional emit receives each validated record.
 
@@ -305,6 +568,7 @@ def analyze(path, expected_run_id=None, emit=None):
     normal_count = 0
     footer = None
     sync_episodes = set()
+    reconstruction = SyncReconstruction(first_fault)
     unmatched_ends = 0
     saw_fault_state = False
     planned_end = None
@@ -389,6 +653,7 @@ def analyze(path, expected_run_id=None, emit=None):
                 costs[key].append(item['call_end_monotonic_ns'] - item['call_begin_monotonic_ns'])
             if item['clock_sync_episode']:
                 sync_episodes.add(item['clock_sync_episode'])
+            reconstruction.consume(item, chunk, callback_starts)
             valid_prefix_bytes = offset + RECORD_BYTES
             if emit is not None: emit({'storage': 'NORMAL_STREAM', **item})
         except AnalysisError as error:
@@ -445,6 +710,7 @@ def analyze(path, expected_run_id=None, emit=None):
             'callback_boundaries': {'unmatched_begins': len(callback_starts), 'unmatched_ends': unmatched_ends},
             'callback_duration_ns': distribution(callback_durations),
             'clock_sync_episodes_observed': sorted(sync_episodes),
+            'clock_sync_reconstruction': reconstruction.report(sync_episodes, status),
             'duration_ns_by_kind_origin_topic': {key: distribution(values) for key, values in sorted(costs.items())},
             'callback_cadence': {topic: {'simulation_stamp': series(topic_stamps[topic]),
                                        'processing_monotonic': series(receipts)}
