@@ -135,6 +135,8 @@ def stop_owned(session, state=None, *, runner=None, docker=None):
 
 
 def verify_preparation(record, source, image):
+    if 'gazebo_clock_rate_hz' in record:
+        raise phase.PhaseError('Experimental clock preparation cannot qualify the default execution clock')
     if (record.get('mode') != 'prepare' or record.get('read_only_ready_observed') is not True
             or record.get('status') != 'PREPARATION_COLLECTED' or record.get('error') is not None
             or record.get('source') != source or record.get('image_id') != image
@@ -198,6 +200,9 @@ def run(args):
         raise phase.PhaseError('Temporal trace selection must be an explicit boolean')
     if temporal_trace_enabled and args.operation != 'prepare':
         raise phase.PhaseError('Temporal trace is restricted to read-only preparation')
+    clock_rate = getattr(args, 'gazebo_clock_rate_hz', None)
+    if clock_rate is not None and (args.operation != 'prepare' or clock_rate != '50.0'):
+        raise phase.PhaseError('Only 50.0 Hz in read-only preparation is supported for DDS-5F')
     repo, output = args.repo.resolve(), args.output_dir.absolute()
     if (output.exists() or output.is_symlink() or output.resolve().is_relative_to(repo)
             or any(c in str(output) for c in (',', '\r', '\n'))):
@@ -212,6 +217,8 @@ def run(args):
              'gate0': 'NOT_YET_VERIFIED', 'gate1': 'NOT_YET_VERIFIED'}
     if temporal_trace_enabled:
         state['temporal_trace_enabled'] = True
+    if clock_rate is not None:
+        state['gazebo_clock_rate_hz'] = float(clock_rate)
     server = thread = None
     desktop = None
     display_cleanup = None
@@ -513,7 +520,7 @@ def run(args):
             'physical_stop_verified': False, 'dynamic_validation_complete': False,
             'elapsed_wall_s': time.monotonic() - started}
         safety.atomic_private(output / 'commissioning_report.json', report)
-        if args.operation == 'prepare' and gui_mode == 'xvfb' and 'source' in state:
+        if args.operation == 'prepare' and clock_rate is None and gui_mode == 'xvfb' and 'source' in state:
             safety.atomic_private(output / 'authorization.template.json', {
                 'schema_version': 1, 'scope': 'SIMULATION_COMMISSIONING', 'run_id': state['run_id'],
                 'source_commit': state['source']['commit'], 'image_id': state['image_id'],
@@ -537,6 +544,8 @@ def main(argv=None):
         p.add_argument('--gui-mode', choices=('xvfb', 'desktop'), default='xvfb')
         if name == 'prepare':
             p.add_argument('--fault-drill', choices=('none', 'adapter', 'session'), default='none')
+            p.add_argument('--gazebo-clock-rate-hz', choices=('50.0',),
+                           help='DDS-5F read-only candidate20kmh startup override (default: plugin setting)')
             p.add_argument('--temporal-trace', action='store_true', default=False,
                            help='Enable bounded adapter temporal diagnostics in read-only preparation only')
         else:

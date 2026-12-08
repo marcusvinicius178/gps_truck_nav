@@ -43,6 +43,8 @@ def generate_launch_description():
         # This public launch selection is not a historical benchmark run definition.
         DeclareLaunchArgument('world', default_value=os.path.join(bringup_dir, 'worlds', 'ctvi.world')),
         DeclareLaunchArgument('params_file', default_value=os.path.join(bringup_dir, 'params', 'truck_nav2_params.yaml')),
+        DeclareLaunchArgument('gazebo_clock_rate_hz', default_value='default', choices=['default', '50.0'],
+                              description='DDS-5F candidate20kmh preparation only. Default leaves Gazebo unchanged.'),
         DeclareLaunchArgument('robot_description_file', default_value=os.path.join(bringup_dir, 'urdf', 'arocs_truck.urdf')),
         DeclareLaunchArgument('localization_params_file', default_value=os.path.join(bringup_dir, 'params', 'dual_ekf_navsat_params.yaml')),
         DeclareLaunchArgument('use_gzclient', default_value='true'),
@@ -65,6 +67,8 @@ def generate_launch_description():
             description='Retain legacy cloud TF; disable for the audited URDF-only sensor transform'),
     ]
     return LaunchDescription(arguments + [
+        # Preserve the selected profile before the BT rewrite replaces its path.
+        SetLaunchConfiguration('gazebo_profile_source', lc('params_file')),
         # Evaluate the original params_file before replacing its launch value.
         # Both the container and navigation include then receive this same
         # prospective source; no installed or canonical YAML is modified.
@@ -85,6 +89,9 @@ def generate_launch_description():
         SetEnvironmentVariable('QT_QPA_PLATFORM', 'xcb', condition=IfCondition(lc('use_xcb'))),
         include('truck_simulation_launch.py', {
             'world': lc('world'), 'use_sim_time': lc('use_sim_time'),
+            'gazebo_clock_rate_hz': lc('gazebo_clock_rate_hz'),
+            'gazebo_profile_source': lc('gazebo_profile_source'),
+            'actuation_routing': lc('actuation_routing'),
             'robot_description_file': lc('robot_description_file'),
             'use_gzclient': lc('use_gzclient'), 'use_rviz': 'false',
         }),

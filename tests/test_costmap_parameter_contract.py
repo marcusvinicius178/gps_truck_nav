@@ -44,6 +44,7 @@ def description(filename):
     namespace = {'os': os, 'get_package_share_directory': lambda _: str(SHARE)}
     for name in ('LaunchDescription', 'DeclareLaunchArgument', 'IncludeLaunchDescription',
                  'SetEnvironmentVariable', 'SetLaunchConfiguration', 'IfCondition',
+                 'EnvironmentVariable', 'ExecuteProcess', 'OpaqueFunction',
                  'PythonLaunchDescriptionSource', 'LaunchConfiguration', 'Node',
                  'ParameterFile', 'RewrittenYaml', 'GroupAction', 'PythonExpression',
                  'LoadComposableNodes', 'SetParameter', 'ComposableNode'):
@@ -120,7 +121,8 @@ class CostmapParameterContracts(unittest.TestCase):
         self.assertLess(self.full.index(rewrite), self.full.index(nav))
 
     def test_opt_in_changes_only_two_bt_paths_and_preserves_custom_params_source(self):
-        setter = next(action for action in self.full if action.kind == 'SetLaunchConfiguration')
+        setter = next(action for action in self.full if action.kind == 'SetLaunchConfiguration'
+                      and action.args[0] == 'params_file')
         rewrite = setter.args[1]
         self.assertEqual(configuration_name(rewrite.kwargs['source_file']), 'params_file')
         self.assertEqual(rewrite.kwargs['param_rewrites'], {

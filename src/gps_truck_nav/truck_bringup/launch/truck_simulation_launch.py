@@ -23,6 +23,20 @@ def robot_state_publisher(context):
                      'robot_description': robot_description}])]
 
 
+def gazebo_server(context):
+    command = ['gzserver', '--verbose', LaunchConfiguration('world'), '-s', 'libgazebo_ros_init.so']
+    rate = LaunchConfiguration('gazebo_clock_rate_hz').perform(context)
+    if rate != 'default':
+        source = LaunchConfiguration('gazebo_profile_source', default='').perform(context)
+        routing = LaunchConfiguration('actuation_routing', default='legacy').perform(context)
+        if (rate != '50.0' or routing != 'isolated'
+                or source != '/opt/auto_tuning/config/plant_candidate/navigation/candidate20kmh.yaml'):
+            raise ValueError('DDS-5F requires isolated candidate20kmh and 50.0 Hz')
+        # Gazebo Classic owns -p (log playback). Scope the ROS override to /gazebo.
+        command.extend(['--ros-args', '--param', f'gazebo:publish_rate:={rate}', '--'])
+    return [ExecuteProcess(cmd=command, output='screen')]
+
+
 def generate_launch_description():
     bringup_dir = get_package_share_directory('truck_bringup')
     return LaunchDescription([
@@ -31,6 +45,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('use_gzclient', default_value='true'),
         DeclareLaunchArgument('use_rviz', default_value='false'),
+        DeclareLaunchArgument('gazebo_clock_rate_hz', default_value='default', choices=['default', '50.0']),
         SetEnvironmentVariable('GAZEBO_MODEL_PATH', [
             os.path.join(bringup_dir, 'models'), os.pathsep,
             '/usr/share/gazebo-11/models', os.pathsep,
@@ -40,9 +55,7 @@ def generate_launch_description():
             '/usr/share/gazebo-11', os.pathsep,
             EnvironmentVariable('GAZEBO_RESOURCE_PATH', default_value='')]),
         SetEnvironmentVariable('GAZEBO_MODEL_DATABASE_URI', ''),
-        ExecuteProcess(
-            cmd=['gzserver', '--verbose', LaunchConfiguration('world'), '-s', 'libgazebo_ros_init.so'],
-            output='screen'),
+        OpaqueFunction(function=gazebo_server),
         ExecuteProcess(
             cmd=['gzclient', '--verbose'], output='screen',
             condition=IfCondition(LaunchConfiguration('use_gzclient'))),

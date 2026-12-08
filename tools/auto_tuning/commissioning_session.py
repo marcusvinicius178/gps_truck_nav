@@ -87,6 +87,25 @@ def require_read_only_completion(record):
         raise RuntimeError('PREPARATION_ENDED_WITHOUT_COHERENT_OBSERVATIONS')
 
 
+def bringup_arguments(manifest):
+    """Build the recorded launch argv before starting any session process."""
+    profile = manifest['navigation_profile']
+    selected = phase.navigation_arguments(profile)
+    command = ['ros2', 'launch', 'truck_bringup', 'gps_waypoint_follower.launch.py',
+               'use_gzclient:=false', 'use_rviz:=false', 'use_mapviz:=false', 'use_gpu:=false',
+               'use_xcb:=true', 'publish_legacy_cloud_tf:=false', 'use_ackermann_bt:=true',
+               'actuation_routing:=isolated', 'world:=' + str(EVIDENCE / 'observation_world.world'),
+               'localization_params_file:=/opt/auto_tuning/config/dual_ekf_navsat_gate0.yaml']
+    command.extend(item for item in selected if not item.startswith('world:='))
+    if 'gazebo_clock_rate_hz' in manifest:
+        rate = manifest['gazebo_clock_rate_hz']
+        if (manifest['mode'] != 'prepare' or profile != 'candidate20kmh'
+                or type(rate) is not float or rate != 50.0):
+            raise ValueError('DDS-5F requires candidate20kmh read-only preparation and 50.0 Hz')
+        command.append(f'gazebo_clock_rate_hz:={rate}')
+    return command
+
+
 def temporal_trace_parameters(manifest):
     """Reject trace activation outside prepare before any session launch.
 
@@ -242,6 +261,7 @@ def main():
     if manifest.get('mode') not in ('prepare', 'execute') or manifest.get('navigation_profile') != 'candidate20kmh':
         raise ValueError('Explicit commissioning candidate/mode required')
     temporal_trace_parameters(manifest)
+    bringup = bringup_arguments(manifest)
     authorization = None
     if manifest['mode'] == 'execute':
         authorization = safety.verify_authorization(json.loads((EVIDENCE / 'authorization.json').read_text()), manifest)
@@ -298,7 +318,6 @@ def main():
         safety.require_before_deadline(deadline_plan, time.monotonic())
         from ament_index_python.packages import get_package_share_directory
         share = Path(get_package_share_directory('truck_bringup'))
-        selected = phase.navigation_arguments('candidate20kmh')
         model = CONFIG / 'plant_candidate/models/arocs_truck_candidate/model.sdf'
         adapter, parameters = adapter_arguments(manifest, model)
         safety.atomic_private(EVIDENCE / 'adapter_parameters.json', parameters)
@@ -324,12 +343,7 @@ def main():
                 time.sleep(0.05)
             visual.make_framebuffer_readable(EVIDENCE / 'framebuffer/Xvfb_screen0')
         rviz_config = prepare_rviz_config(gui_mode, CONFIG / 'observation.rviz', EVIDENCE / 'desktop_observation.rviz')
-        start('bringup', ['ros2', 'launch', 'truck_bringup', 'gps_waypoint_follower.launch.py',
-            'use_gzclient:=false', 'use_rviz:=false', 'use_mapviz:=false', 'use_gpu:=false',
-            'use_xcb:=true', 'publish_legacy_cloud_tf:=false', 'use_ackermann_bt:=true',
-            'actuation_routing:=isolated', 'world:=' + str(EVIDENCE / 'observation_world.world'),
-            'localization_params_file:=/opt/auto_tuning/config/dual_ekf_navsat_gate0.yaml']
-            + [item for item in selected if not item.startswith('world:=')])
+        start('bringup', bringup)
         start('gazebo_gui', ['gzclient', '--verbose'])
         start('rviz_gui', ['ros2', 'run', 'rviz2', 'rviz2', '-d', str(rviz_config),
                            '--ros-args', '-p', 'use_sim_time:=true'])
