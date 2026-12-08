@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "status": "CORRIDOR_UNVERIFIED",
+  "scope": "STRAIGHT_SIMULATION_ONLY",
+  "motion_authorized": false,
+  "reasons": [
+    "Unresolved model include: model://ground_plane",
+    "Unresolved model include: model://sun",
+    "Environment includes are not fully verified"
+  ],
+  "files": [
+    {
+      "path": "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/plant_candidate/models/arocs_truck_candidate/model.sdf",
+      "sha256": "90be9aab8a892d2cc3256d8c74fd81ac8b61c351375e854426ef11feb87e49b0"
+    },
+    {
+      "path": "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/plant_candidate/worlds/ctvi_plant_candidate.world",
+      "sha256": "6509a3d6e4c2e64abdbd0ca14aa60ef7488e18b186ef0d692fa1de19aea5bf1e"
+    },
+    {
+      "path": "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/plant_candidate/urdf/arocs_truck_candidate.urdf",
+      "sha256": "c2389b29b8e758a816b2a6b0990de8e3a9b2f293ed4c992008b42114b4bc6cc6"
+    },
+    {
+      "path": "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/plant_candidate/navigation/candidate20kmh.yaml",
+      "sha256": "5214257a2f19c215d9b590efcdd03349d48614ee2825f42e9f250d6f952b9179"
+    }
+  ],
+  "environment": [
+    {
+      "uri": "model://ctvi",
+      "path": "/workspace/scratch/2da6652f4afb/arocs_dynamic/src/gps_truck_nav/truck_bringup/models/ctvi/model.sdf",
+      "sha256": "5059822165b9d3c6a924834e1b7346222604d3651cdf7e545cc3d56e9c99e01c",
+      "kind": "FLAT_SUPPORT",
+      "model_names": [
+        "ctvi_plane"
+      ],
+      "collisions": [
+        {
+          "name": "plane_collision",
+          "link": "link",
+          "normal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "height_world_m": 0.0,
+          "sdf_size_m": [
+            700.0,
+            700.0
+          ],
+          "ode_collision_extent": "INFINITE_PLANE"
+        }
+      ]
+    }
+  ],
+  "runtime": null,
+  "model_search_path": [
+    "/workspace/scratch/2da6652f4afb/arocs_dynamic/src/gps_truck_nav/truck_bringup/models",
+    "/usr/share/gazebo-11/models",
+    "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/plant_candidate/models",
+    "/workspace/scratch/2da6652f4afb/arocs_dynamic/config/auto_tuning/models"
+  ],
+  "nominal_requested_distance_m": 3.3,
+  "terminal_displacement_limit_m": 10.0,
+  "inspection_margin_m": 1.0,
+  "truck_collision_bounds": {
+    "count": 20,
+    "model_aabb_xyz_m": [
+      [
+        -4.038152417415741,
+        4.937500146927901
+      ],
+      [
+        -1.7390000120052176,
+        1.7390000120052176
+      ],
+      [
+        -0.0010007070883664149,
+        3.5575223960144067
+      ]
+    ]
+  },
+  "truck_collisions_inside_inspected_margin": true,
+  "spawn_world_xyz_rpy": [
+    8.416977,
+    9.692661,
+    0.38,
+    0.0,
+    0.0,
+    5.176624799
+  ],
+  "longitudinal_positive_world_xy": [
+    0.4477396287770027,
+    -0.8941639809468014
+  ],
+  "rear_axle_initial_world_xy": [
+    6.848992820022936,
+    12.824023261275698
+  ],
+  "footprint_length_width_m": [
+    9.605,
+    3.478
+  ],
+  "swept_nominal_world_xy": [
+    [
+      3.3698526602081524,
+      13.654688656223605
+    ],
+    [
+      10.043411827129377,
+      0.32717452021152926
+    ],
+    [
+      14.941642114755956,
+      2.77989220665195
+    ],
+    [
+      8.26808294783473,
+      16.107406342664024
+    ]
+  ],
+  "swept_limit_world_xy": [
+    [
+      3.3698526602081524,
+      13.654688656223605
+    ],
+    [
+      13.043267339935296,
+      -5.66372415213204
+    ],
+    [
+      17.941497627561873,
+      -3.211006465691619
+    ],
+    [
+      8.26808294783473,
+      16.107406342664024
+    ]
+  ],
+  "guard_disk_radius_m": 19.484623813110396,
+  "coordinate_scope": "GAZEBO_WORLD; spherical heading is not a model-pose rotation",
+  "limitations": [
+    "Geometry audit is not motion authorization or braking validation.",
+    "Two coplanar floor collisions are preserved; contact dynamics remain to be measured.",
+    "Geometry is read from resolved SDFs; live queries confirm poses, not a live collision dump.",
+    "Native Gazebo world edits are prohibited; inspected fresh owned world must remain unchanged."
+  ]
+}

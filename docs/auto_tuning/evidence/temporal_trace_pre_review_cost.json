@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "scope": "SYNTHETIC_PRODUCER_COST_NOT_ROS_NOT_HOST_WCET",
+  "base_commit": "094b6b4e8ddf197a9e4035e94af28d44228901b0",
+  "compiler": "g++ (Debian 14.2.0-19) 14.2.0",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "measurement": {
+    "samples_per_mode": 1000,
+    "disabled_median_ns": 30,
+    "disabled_p99_ns": 40,
+    "disabled_max_ns": 2183,
+    "accepted_median_ns": 391,
+    "accepted_p99_ns": 661,
+    "accepted_max_ns": 63975,
+    "full_median_ns": 321,
+    "full_p99_ns": 421,
+    "full_max_ns": 73769,
+    "record_size_bytes": 488,
+    "ring_preallocated_record_bytes": 3997696,
+    "wire_record_bytes": 768,
+    "capture_calls_per_sample": 4,
+    "scope": "SYNTHETIC_REAL_QUEUE_PAUSED_WORKER_NOT_HOST_WCET_OR_WRITER_CPU"
+  },
+  "harness_cpp_sha256": "6808808b52230c6741b45ea103b4d0907d59e9fe8c7a23834a6c289ed789d568",
+  "source_hashes": {
+    "tests/test_temporal_trace_guard.py": "f4304db09f5a266dd221cc446bc78c8e56770b73ebd4f24ee79985ae3dc91f54",
+    "tools/auto_tuning/commissioning_adapter/temporal_trace.hpp": "8340cffb12fafde9889c79231abd502c12f12d0c00b0575b49c7763d9eea004d",
+    "tools/auto_tuning/commissioning_adapter/temporal_trace_guard.hpp": "004bf6cc7d384651b8037dfc42de645ba2c2cb6207a771bd3f40338de34c857d",
+    "tools/auto_tuning/commissioning_adapter/guard.hpp": "139efc049dbd9708636b7157011496fde45f788e44ed1353f49cedcfb9a1caed"
+  },
+  "synthetic_trace_sha256": "b978c4f6370ebb332480db4cff52300f54e117cf0c58514a965d0fd5eca97f40",
+  "synthetic_trace_bytes": 6293504,
+  "raw_fixture_lifecycle": "TEMPORARY_SYNTHETIC_FIXTURE_REMOVED_AFTER_MEASUREMENT_REPRODUCIBLE_FROM_HARNESS",
+  "limitations": [
+    "Writer intentionally paused during timing; CPU/I/O/cache contention from an active writer is excluded.",
+    "One callback plus one guard-call scope generates four capture records per sample.",
+    "Fixed input timestamps preserve logical decisions; physical execution times necessarily differ.",
+    "Measurements are from this workspace, not ipt-sim-01 or the ROS Iron container.",
+    "No worst-case execution-time, containment latency or dynamic safety bound is certified."
+  ],
+  "dynamic_validation_complete": false,
+  "gate0": "NOT_YET_VERIFIED",
+  "gate1": "NOT_YET_VERIFIED"
+}
